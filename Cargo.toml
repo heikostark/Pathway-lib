@@ -1,0 +1,21 @@
+[package]
+name = "pathwaykit"
+version = "0.3.0"
+edition = "2024"
+description = "Reading, writing, converting, editing, and analyzing biological pathways: KGML, SBML, BioPAX, GPML und COBRA JSON"
+readme = "README.md"
+keywords = ["bioinformatics", "pathway", "sbml", "kgml", "biopax"]
+categories = ["science::bioinformatics"]
+license = "MIT"
+
+[dependencies]
+bio = "4.2.2"
+bio_files = "0.5.5"
+good_lp = { version = "1.15.3", default-features = false, features = ["microlp"] }
+nalgebra = "0.35.0"
+petgraph = "0.8.3"
+quick-xml = "0.42.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sprs = "0.11.6"
+thiserror = "2.0.21"
