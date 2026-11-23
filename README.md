@@ -5,13 +5,17 @@
 | Format | Read | Write | Notes |
 |---|---|---|---|
 | **KGML** (KEGG Markup Language) | ✅ | ✅ | KGML 0.7.x, all entry types, relations, reactions, graphics |
-| **SBML** | ✅ Level 2 and 3 | ✅ Level 3 Version 1 | incl. FBC package (flux bounds, objective, gene rules), MIRIAM annotations |
-| **BioPAX** | ✅ Level 3 (RDF/XML) | ✅ Level 3 | Physical entities, conversions, catalysis, xrefs, compartments, sequences |
+| **SBML** | ✅ Level 2 and 3 | ✅ Level 3 Version 1 | incl. FBC package (flux bounds, objective function, gene rules), MIRIAM annotations |
+| **BioPAX** | ✅ Level 3 (RDF/XML) | ✅ Level 3 | Physical Entities, conversions, catalysis, xrefs, compartments, sequences |
 | **GPML** (PathVisio / WikiPathways) | ✅ 2007 – 2013a | ✅ 2013a | Drawings are translated into reactions and relations |
 | **COBRA JSON** (COBRApy / BiGG) | ✅ | ✅ | via `serde_json` |
+| **MATLAB MAT** (COBRA Toolbox, Level 5) | ✅ | – | Model struct with `S`, `rxns`, `mets`, …; uncompressed and `miCOMPRESSED` |
+| **GraphML** | – | ✅ | for Cytoscape, Gephi, yEd, NetworkX, igraph; bipartite or species graph |
+| **GML** | – | ✅ | Graph Modelling Language, same graphs as GraphML, 7-bit clean |
 
-All formats are read into **one unified model** (`Pathway`). This allows files to be converted
-directly between formats, edited with the same functions, and analyzed with the same algorithms.
+All formats can also be read when **gzip-compressed** (`.xml.gz`, `.json.gz`, `.mat.gz`); `read_file` and `read_bytes` detect this automatically.
+
+All formats are read into **a common model** (`Pathway`). This allows files to be converted directly between formats, edited with the same functions, and analyzed using the same algorithms.
 
 > 📘 The complete function reference can be found in **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**.
 
@@ -22,8 +26,8 @@ directly between formats, edited with the same functions, and analyzed with the 
 1. [Features](#features)
 2. [Installation](#installation)
 3. [Quickstart](#quickstart)
-4. [The Unified Model](#the-unified-model)
-5. [Formats Overview](#formats-overview)
+4. [The Common Model](#the-common-model)
+5. [Formats at a Glance](#formats-at-a-glance)
 6. [Editing Pathways](#editing-pathways)
 7. [Analysis](#analysis)
 8. [Sequences and Chemistry](#sequences-and-chemistry)
@@ -37,26 +41,14 @@ directly between formats, edited with the same functions, and analyzed with the 
 
 ## Features
 
-- **Input/Output** in five formats, with automatic format detection (`read_str`, `read_file`)
-  and direct conversion (`convert`, `write_string`).
-- **Unified model** with entities (metabolites, genes, proteins, complexes, groups, maps),
-  reactions (stoichiometry, modifiers, flux bounds, objective function, gene rules), relations,
-  compartments, cross-references (`Xref`), and layout information. The model is `serde`-serializable
-  and can be saved as JSON.
-- **Editing** with consistent reference maintenance: adding, removing, and renaming entities,
-  reactions, and compartments; modifying stoichiometry and modifiers; reversing reactions or
-  splitting them into forward/reverse reactions; setting flux bounds and objectives; gene and
-  reaction knockouts; removing orphans; extracting sub-pathways; merging and prefixing pathways.
-- **Graph analysis** (`petgraph`): bipartite graph and species graph, shortest paths, components,
-  cycles, network expansion ("scope"), dead-end metabolites.
-- **Linear algebra** (`sprs`, `nalgebra`): sparse stoichiometric matrix, rank, null space
-  (steady-state modes), conservation relations, net rates.
-- **Optimization** (`good_lp`): Flux Balance Analysis (FBA), Flux Variability Analysis (FVA),
-  knockout scans for reactions and genes, essential reactions.
-- **Sequences and chemistry** (`bio`, `bio_files`): attaching FASTA sequences to genes and
-  exporting them, GC content, molecular formula and mass from SDF files.
-- **Robust**: no panics on malformed or tampered inputs (fuzz-tested), bounded nesting depth,
-  clear error types.
+- **Input/Output** in five formats as well as MATLAB MAT files (read-only), GraphML and GML (write-only), and gzip, with automatic format detection (`read_str`, `read_file`) and direct conversion (`convert`, `write_string`).
+- **Common Model** with metadata (description, version, dates, authors, license, data source, links) as well as entities (metabolites, genes, proteins, complexes, groups, maps), reactions (stoichiometry, modifiers, flux bounds, objective function, gene rules), relations, compartments, cross-references (`Xref`), and layout information. The model implements `serde` and can be saved as JSON.
+- **Editing** with consistent reference maintenance: adding, removing, and renaming entities, reactions, and compartments; modifying stoichiometry and modifiers; reversing reactions or splitting them into forward/reverse reactions; setting flux bounds and objective functions; gene and reaction knockouts; removing orphans; extracting sub-pathways; merging pathways and adding prefixes.
+- **Graph Analysis** (`petgraph`): bipartite graph and species graph, shortest paths, components, cycles, network expansion ("scope"), dead-end metabolites.
+- **Linear Algebra** (`sprs`, `nalgebra`): sparse stoichiometry matrix, rank, null space (steady-state modes), conservation relations, net rates.
+- **Optimization** (`good_lp`): Flux Balance Analysis (FBA), Flux Variability Analysis (FVA), knockout scans for reactions and genes, essential reactions.
+- **Sequences and Chemistry** (`bio`, `bio_files`): attaching FASTA sequences to genes and exporting them, GC content, molecular formula, and mass from SDF files.
+- **Robust**: no panics on malformed or manipulated inputs (fuzz-tested), bounded nesting depth, clear error types.
 
 ## Installation
 
@@ -75,8 +67,7 @@ cargo test
 cargo run --release --example quickstart
 ```
 
-The LP solver uses the **pure Rust backend `microlp`**. No C or C++ compiler is required. For
-notes on very large models, see [Limitations](#limitations).
+The **pure Rust backend `microlp`** is used for the LP solver. No C or C++ compiler is required. Notes on very large models can be found under [Limitations](#limitations).
 
 ## Quickstart
 
@@ -98,8 +89,7 @@ fn main() -> pathwaykit::Result<()> {
 }
 ```
 
-A complete, runnable example (building a model, analysis, knockout, conversion) is available in
-`examples/quickstart.rs`:
+A complete, runnable example (building a model, analyzing, knockout, conversion) is located in `examples/quickstart.rs`:
 
 ```text
 $ cargo run --release --example quickstart
@@ -114,11 +104,14 @@ SBML roundtrip    : 5 reactions
 BioPAX document   : 3464 bytes
 ```
 
-## The Unified Model
+## The Common Model
 
 ```text
 Pathway
 ├── id, name, title, organism, source (Format)
+├── meta         : Metadata              description, version, created, last_modified, authors,
+│                                        maintainer, email, license, data_source, link, image,
+│                                        xrefs, comments
 ├── compartments : Vec<Compartment>      id, name, size
 ├── entities     : Vec<Entity>           id, name, kind, compartment, charge, boundary,
 │                                        xrefs, graphics, components, formula, mass, sequence
@@ -131,17 +124,16 @@ Pathway
 
 `EntityKind`: `Compound`, `Gene`, `Rna`, `Protein`, `Enzyme`, `Complex`, `Group`, `Map`, `Other`.
 
-Format-specific information that lacks a dedicated field (such as the original KGML type
-`ortholog`) is preserved in `extra` and restored when writing back to the same format.
+Format-specific information that does not have its own dedicated field (for example, the original KGML type `ortholog`) is stored in `extra` and restored when writing back to the same format.
 
-## Formats Overview
+## Formats at a Glance
 
 | Model Concept | KGML | SBML | BioPAX L3 | GPML | COBRA JSON |
 |---|---|---|---|---|---|
 | Entity | `entry` | `species` / `fbc:geneProduct` | `SmallMolecule`, `Protein`, `Dna`, `Rna`, `Complex`, `PhysicalEntity` | `DataNode`, `Group`, `Label` | `metabolites`, `genes` |
 | Reaction | `reaction` | `reaction` | `BiochemicalReaction` / `Conversion` | Line between metabolites | `reactions` |
 | Modifier | Enzyme entry (`reaction` attribute) | `modifierSpeciesReference` | `Catalysis` / `Control` | Catalysis arrow on anchor | – |
-| Relation | `relation` (+ `subtype`) | – | – | Remaining lines | – |
+| Relation | `relation` (+ `subtype`) | – | – | remaining lines | – |
 | Stoichiometry | – (always 1) | ✅ | ✅ (`Stoichiometry`) | – (always 1) | ✅ |
 | Flux bounds / Objective | – | ✅ (FBC) | – | – | ✅ |
 | Gene rule | – | ✅ (FBC) | – | – | ✅ |
@@ -149,9 +141,41 @@ Format-specific information that lacks a dedicated field (such as the original K
 | Layout | `graphics` | – | – | ✅ | – |
 | Xrefs | from KEGG names | `bqbiol:is` (identifiers.org) | `UnificationXref` | `Xref` | `annotation` |
 
-When converting, information that the target format cannot represent is lost (e.g., KGML
-relations when writing SBML). Details for each format can be found in the
-[Documentation](docs/DOCUMENTATION.md#6-formats-in-detail).
+When converting, information that the target format cannot represent is lost (e.g., KGML relations when writing SBML). Details on each format can be found in the [Documentation](docs/DOKUMENTATION.md#6-formate-im-detail).
+
+## Resolving KEGG Names
+
+KGML only contains identifiers. Using the KEGG flatfiles (`compound`, `glycan`, `reaction`, `enzyme`, plain or `.gz`), names, synonyms, formulas, masses, EC numbers, xrefs, and stoichiometry from the reaction equations are loaded:
+
+```rust
+use pathwaykit::{KeggDb, ResolveOptions, read_file};
+
+# fn demo() -> pathwaykit::Result<()> {
+let db = KeggDb::from_files(&["compound", "glycan", "reaction", "enzyme"])?;
+let mut p = read_file("hsa00010.xml")?;
+let report = p.resolve_kegg_names(&db, &ResolveOptions::default());
+println!("{}", p.entity("40").unwrap().label());       // "Acetate" instead of "cpd:C00033"
+println!("not found: {:?}", report.unresolved_entities);
+# Ok(()) }
+```
+
+The identifiers are preserved (KGML is written back unchanged); SBML, BioPAX, GPML, COBRA JSON, GraphML, and GML use the human-readable name. This also works for models with KEGG xrefs (BiGG/COBRA).
+
+## Graph Export (GraphML and GML)
+
+```rust
+use pathwaykit::{GraphKind, GraphOptions, Format, gml, graphml, read_file, write_string};
+
+# fn demo() -> pathwaykit::Result<()> {
+let p = read_file("e_coli_core.json.gz")?;
+std::fs::write("net.graphml", write_string(&p, Format::GraphMl)?)?;   // bipartite graph
+// Species graph without currency metabolites
+let opts = GraphOptions { kind: GraphKind::Species, ignore: vec!["atp_c".into(), "h2o_c".into()], relations: true };
+gml::write_file_with(&p, "species.gml", &opts)?;
+# Ok(()) }
+```
+
+Both formats contain all node and edge attributes (name, type, compartment, formula, flux bounds, gene rule, coordinates, stoichiometry, …) as well as the pathway metadata. They are write-only output formats and cannot be read.
 
 ## Editing Pathways
 
@@ -173,8 +197,7 @@ let sub = p.subpathway(&["R1", "R2"])?;  // subnetwork with all referenced entit
 # Ok(()) }
 ```
 
-All modifications validate their arguments and return an `Error` on failure (unknown or duplicate
-IDs, invalid bounds) without leaving the pathway partially modified. `merge` is atomic.
+All modifications validate their arguments and return an `Error` on failure (unknown or duplicate IDs, invalid bounds) without leaving the pathway half-modified. `merge` is atomic.
 
 ## Analysis
 
@@ -187,7 +210,7 @@ let result = fba(p, &opts)?;                       // optimal objective value + 
 let ranges = fva(p, &opts, 1.0)?;                  // min/max of each reaction at optimum
 let route  = graph::shortest_path(p, "A", "C", &["ATP", "H2O"]);
 let s      = StoichMatrix::from_pathway(p);
-println!("Rank {}, steady-state modes {}", s.rank(), s.null_space().ncols());
+println!("Rank {}, Steady-state modes {}", s.rank(), s.null_space().ncols());
 # Ok(()) }
 ```
 
@@ -209,11 +232,12 @@ p.write_fasta(std::fs::File::create("out.fasta")?)?;
 | `quick-xml` | XML parser and writer; custom lightweight tree layer (`xml.rs`) for KGML, SBML, BioPAX, and GPML |
 | `serde`, `serde_json` | JSON serialization of the model, COBRA JSON format |
 | `petgraph` | Graphs, shortest paths, components, strongly connected components |
-| `sprs` | Sparse stoichiometric matrix |
+| `sprs` | Sparse stoichiometry matrix |
 | `nalgebra` | Dense matrices, rank, eigendecomposition for null spaces |
 | `good_lp` (`microlp`) | Linear programs for FBA/FVA |
-| `bio` (rust-bio) | FASTA I/O, GC content |
+| `bio` (rust-bio) | FASTA input/output, GC content |
 | `bio_files` | SDF parser (formula and mass) |
+| `flate2` | gzip and zlib decompression (`.gz`, MAT files) |
 | `thiserror` | Error types |
 
 ```text
@@ -224,14 +248,12 @@ p.write_fasta(std::fs::File::create("out.fasta")?)?;
 
 ## Quality Assurance
 
-- **34 tests** and one doctest: roundtrips, conversions across all formats, edge cases,
-  editing functions, analyses, regression tests for discovered bugs.
-- **Real-world files**: six KEGG KGML files (various organisms and pathway types), one
-  WikiPathways GPML file, and the **RECON1** model (SBML 14.5 MB and COBRA JSON, 2,766
-  metabolites, 1,905 genes, 3,741 reactions; both files yield the exact same model).
-- **Numerical cross-checking**: FBA/FVA/rank validated against `scipy` (HiGHS) on 40 random
-  networks and RECON1 — zero discrepancies.
-- **Fuzzing**: nearly 1,000 truncated or tampered inputs, zero panics.
+- **65 tests** and one doctest: roundtrips, conversions between all formats, edge cases, editing functions, analyses, regression tests for discovered bugs.
+- **KEGG**: the four glycolysis maps (`ec`, `hsa`, `ko`, `rn` 00010) are read completely (entries, relations, reactions); the flatfiles `compound`/`glycan`/`reaction`/`enzyme` are parsed and verified against an independent count.
+- **e_coli_core** (BiGG) as JSON, SBML, and MAT, both plain and `.gz`: all six files yield the exact same model (72 metabolites, 137 genes, 95 reactions, FBA optimum 0.873922); the MAT matrix matches scipy.
+- **Real-world files**: six KEGG KGML files (different organisms and pathway types), one WikiPathways GPML file, and the **RECON1** model (SBML 14.5 MB and COBRA JSON, 2766 metabolites, 1905 genes, 3741 reactions; both files yield the same model).
+- **Numerical cross-check**: FBA/FVA/rank compared against `scipy` (HiGHS) on 40 random networks and on RECON1 – no deviations.
+- **Fuzzing**: nearly 1,000 truncated or manipulated inputs, zero panics.
 
 ```bash
 cargo test                                   # all tests
@@ -241,7 +263,7 @@ cargo run --release --example check file.xml    # read file, validate, write to 
 
 ## Performance
 
-Benchmarks in release build for RECON1 (3,741 reactions):
+Benchmarks in release build for RECON1 (3741 reactions):
 
 | Operation | Duration (approx.) |
 |---|---|
@@ -251,23 +273,16 @@ Benchmarks in release build for RECON1 (3,741 reactions):
 
 ## Limitations
 
-- **Interpretation rather than 1:1 mapping**: KGML and GPML are drawings and contain no
-  stoichiometry; it is assumed to be 1. When writing to formats without relations (SBML, BioPAX,
-  COBRA JSON), KGML relations are lost.
-- **SBML**: Kinetic laws, rules, events, and units are not evaluated. A gene appearing in a gene
-  rule is written as `fbc:geneProduct` and cannot simultaneously be a modifier.
-- **BioPAX**: Level 3 and RDF/XML only. Level 2 is rejected with an error.
-- **GPML**: Shapes, states, infobox, and embedded BioPAX are not imported. Written GPML 2013a
-  files have only been verified by re-parsing, not validated against the XSD or opened in PathVisio.
-- **FBA**: In rare cases, the `microlp` solver may falsely report "infeasible" with very large
-  bounds (e.g., ±999999 in BiGG models). Workaround: `FbaOptions::bound_cap` (e.g., `Some(1e5)`);
-  this can change the optimum if the bound is actually reached. For very large models, a more
-  robust solver (such as HiGHS via `good_lp`) is recommended.
-- **Null space** and **conservation relations** use dense eigendecomposition and are intended for
-  small to medium-sized networks, not genome-scale models.
-- **Molecular formula from SDF** counts only explicitly specified atoms (implicit hydrogens are
-  omitted).
-- **License**: not yet specified.
+- **Interpretation instead of 1:1 mapping**: KGML and GPML are drawings and do not contain stoichiometry; it is assumed to be 1. When writing to formats without relations (SBML, BioPAX, COBRA JSON), KGML relations are lost.
+- **SBML**: Kinetic laws, rules, events, and units are not evaluated. A gene appearing in a gene rule is written as `fbc:geneProduct` and cannot simultaneously be a modifier.
+- **KEGG names**: only identifiers present in the loaded flatfiles (`ko:` and gene identifiers have no database; genes receive the symbol from the map as a fallback).
+- **MAT**: read-only, Level 5 only (`-v5`/`-v7`); MAT v7.3 (HDF5) is rejected. Gene names are missing in MAT files (only IDs).
+- **BioPAX**: Level 3 and RDF/XML only. Level 2 is rejected with an error message.
+- **GPML**: Shapes, states, infobox, and embedded BioPAX are not imported. The written GPML-2013a file was only verified by re-reading it, not validated against the XSD or opened in PathVisio.
+- **FBA**: The `microlp` solver may occasionally falsely report "infeasible" for very large bounds (e.g., ±999999 in BiGG models). Workaround: `FbaOptions::bound_cap` (e.g., `Some(1e5)`); this may alter the optimum if the bound is actually reached. For very large models, a more robust solver (e.g., HiGHS via `good_lp`) is preferable.
+- **Null space** and **conservation relations** use a dense eigendecomposition and are intended for small to medium-sized networks, not genome-scale models.
+- **Molecular formula from SDF** counts only explicitly specified atoms (implicit hydrogens are omitted).
+- **License**: MIT.
 
 ## Project Structure
 
@@ -276,18 +291,20 @@ pathwaykit/
 ├── Cargo.toml
 ├── README.md                 this file
 ├── docs/
-│   └── DOCUMENTATION.md      complete function and format reference
+│   └── DOKUMENTATION.md      complete function and format reference
 ├── src/
 │   ├── lib.rs                entry point, format detection, conversion
-│   ├── model.rs              unified data model
+│   ├── model.rs              common data model
 │   ├── error.rs              error type
-│   ├── xml.rs                XML tree built on quick-xml
-│   ├── kgml.rs  sbml.rs  biopax.rs  gpml.rs  cobra_json.rs     formats
+│   ├── xml.rs                XML tree based on quick-xml
+│   ├── kgml.rs  sbml.rs  biopax.rs  gpml.rs  cobra_json.rs  mat.rs   formats
+│   ├── graphml.rs  gml.rs  export.rs   graph export (GraphML, GML)
+│   ├── keggdb.rs             KEGG flatfiles and name resolution
 │   ├── edit.rs               editing functions
 │   ├── graph.rs              petgraph analyses
-│   ├── stoich.rs             stoichiometric matrix, null spaces
+│   ├── stoich.rs             stoichiometry matrix, null spaces
 │   ├── fba.rs                FBA, FVA, knockouts
 │   └── seq.rs                FASTA and SDF
 ├── tests/                    integration tests and test data (tests/data)
-└── examples/                 quickstart, check, fuzz, recon, recon_fba, xcheck
+└── examples/                 quickstart, check, compare, meta, export, resolve, fuzz, recon, recon_fba, xcheck
 ```

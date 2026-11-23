@@ -3,9 +3,9 @@ use std::time::Instant;
 fn main() {
     for path in std::env::args().skip(1) {
         let t = Instant::now();
-        let txt = std::fs::read_to_string(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
         let name = path.rsplit('/').next().unwrap();
-        let p = match read_str(&txt) {
+        let p = match read_bytes(&bytes) {
             Ok(p) => p,
             Err(e) => { println!("{name}: READ ERROR {e}"); continue; }
         };

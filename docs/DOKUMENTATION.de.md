@@ -11,7 +11,7 @@ Beispiel steht in `examples/quickstart.rs`.
 3. [Das Modell (`model`)](#3-das-modell)
 4. [Fehlerbehandlung (`error`)](#4-fehlerbehandlung)
 5. [Bearbeiten (`edit`)](#5-bearbeiten)
-6. [Formate im Detail](#6-formate-im-detail)
+6. [Formate im Detail](#6-formate-im-detail) (KGML, SBML, BioPAX, GPML, COBRA JSON, MAT)
 7. [Graphanalyse (`graph`)](#7-graphanalyse)
 8. [Stöchiometrie (`stoich`)](#8-stöchiometrie)
 9. [Optimierung (`fba`)](#9-optimierung)
@@ -50,13 +50,15 @@ Freie Funktionen der Crate-Wurzel.
 |---|---|
 | `detect_format(xml: &str) -> Result<Format>` | Erkennt das Format am Wurzelelement (`pathway` → KGML, `sbml`, `rdf:RDF` → BioPAX, GPML-`Pathway`) bzw. an JSON-Inhalt. |
 | `read_str(xml: &str) -> Result<Pathway>` | Liest einen Text; das Format wird automatisch erkannt. |
-| `read_file(path) -> Result<Pathway>` | Wie `read_str`, liest aber eine Datei. |
+| `read_bytes(bytes: &[u8]) -> Result<Pathway>` | Liest Bytes: Text-Formate wie `read_str`, zusätzlich **gzip** (Magic `1f 8b`, höchstens 1 GiB entpackt, nicht verschachtelt) und **MATLAB-MAT-Dateien** (Magic `MATLAB`). Ein UTF-8-BOM wird ignoriert. |
+| `read_file(path) -> Result<Pathway>` | Wie `read_bytes`, liest aber eine Datei; `.gz` und `.mat` funktionieren ohne weiteres Zutun. |
 | `write_string(p: &Pathway, format: Format) -> Result<String>` | Serialisiert in das gewünschte Format. |
 | `write_file(p, path, format) -> Result<()>` | Schreibt direkt in eine Datei. |
 | `convert(xml: &str, to: Format) -> Result<String>` | Kurzform: lesen, dann in `to` schreiben. |
 
-`Format` hat die Werte `Kgml`, `Sbml`, `BioPax`, `CobraJson`, `Gpml` und `Unknown` (nur als
-`Pathway::source` zulässig, nicht zum Schreiben).
+`Format` hat die Werte `Kgml`, `Sbml`, `BioPax`, `CobraJson`, `Gpml`, `Mat`, `GraphMl`, `Gml` und `Unknown`.
+`Mat` ist nur lesbar, `GraphMl` und `Gml` sind nur schreibbar; die jeweils andere Richtung und `Unknown` melden
+einen Fehler. `detect_format` erkennt auch GraphML und GML, `read_str` lehnt sie ab.
 
 ```rust
 use pathwaykit::{Format, read_file, write_file, convert};
@@ -88,6 +90,7 @@ zu verwechseln mit dem COBRA-JSON-Format).
 | `title` | `Option<String>` | Anzeigename |
 | `organism` | `Option<String>` | z. B. KEGG-Kürzel `hsa` |
 | `source` | `Format` | Ursprungsformat |
+| `meta` | `Metadata` | Beschreibung, Version, Datumsangaben, Autoren, Lizenz, Links (siehe 3.2) |
 | `compartments` | `Vec<Compartment>` | |
 | `entities` | `Vec<Entity>` | |
 | `reactions` | `Vec<Reaction>` | |
@@ -109,11 +112,53 @@ Methoden:
 Direkte Änderungen an den öffentlichen Feldern sind möglich, umgehen aber die Prüfungen aus
 [`edit`](#5-bearbeiten); danach `validate()` aufrufen.
 
+### 3.2 `Metadata` und `Comment`
+
+`Pathway::meta` enthält die beschreibenden Angaben der Datei. Alle Felder sind öffentlich, werden
+beim Laden gefüllt, beim Schreiben ausgegeben und bleiben bei `clone`, `subpathway` und JSON erhalten.
+Zusammen mit `name`, `title` und `organism` von `Pathway` ergibt das den vollständigen Kopf einer Datei.
+Datumsangaben bleiben **unverändert als Text** erhalten, weil die Formate unterschiedliche
+Schreibweisen verwenden.
+
+| Feld | Typ | KGML | SBML | BioPAX | GPML | COBRA JSON |
+|---|---|---|---|---|---|---|
+| `description` | `Option<String>` | – | `<notes>` | – (siehe `comments`) | `Comment` mit Source `WikiPathways-description` | `notes.description` oder `notes` als Text |
+| `version` | `Option<String>` | – | – | – | `Version` | `version` |
+| `created` | `Option<String>` | Kommentar `Creation date:` im Dateikopf | `dcterms:created` | – | – | – |
+| `last_modified` | `Option<String>` | – | `dcterms:modified` | – | `Last-Modified` | – |
+| `authors` | `Vec<String>` | – | `dc:creator` (vCard) | – | `Author` (Komma-getrennt) | – |
+| `maintainer`, `email` | `Option<String>` | – | `vCard:EMAIL` des ersten Autors (`email`) | – | `Maintainer`, `Email` | – |
+| `license` | `Option<String>` | – | – | `availability` | `License` | – |
+| `data_source` | `Option<String>` | – | – | `dataSource` (Provenance) | `Data-Source` | – |
+| `link`, `image` | `Option<String>` | `link`, `image` | – | – | – | – |
+| `xrefs` | `Vec<Xref>` | – | Modell-Annotation (`bqbiol:is`, `hasTaxon`) | `xref` des Pathways und der Organismus-Xrefs | – | `annotation` |
+| `comments` | `Vec<Comment>` | – | – | `comment` (Quelle leer) | übrige `Comment`-Elemente | übrige Schlüssel von `notes` |
+
+`Comment { source: String, text: String }` – `source` ist die Herkunft des Kommentars (GPML
+`Source`, COBRA-`notes`-Schlüssel), leer wenn das Format keine kennt. Aus COBRA JSON werden
+Kommentare mit leerer `source` nicht geschrieben.
+
+Beim Schreiben nach SBML werden Datumsangaben in W3CDTF umgewandelt (`5/16/2012` → `2012-05-16`,
+`Mar 25, 2011 17:54:42 +0900` → `2011-03-25T17:54:42+09:00`); nicht erkannte Schreibweisen werden
+dort ausgelassen. Der Eintrag `Creation date:` von KGML wird beim KGML-Schreiben wieder als Kommentar
+ausgegeben.
+
+```rust
+let p = pathwaykit::read_file("WP543.gpml")?;
+println!("{} ({:?})", p.name, p.organism);
+println!("{:?} {:?}", p.meta.last_modified, p.meta.license);
+println!("{:?}", p.meta.description);
+```
+
+Mit `cargo run --release --example meta <Datei>` lässt sich der Kopf jeder Datei ausgeben.
+
 ### `Entity`
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
 | `id`, `name` | `String` | ID und Name (bei KGML: KEGG-Kennungen wie `cpd:C00031`, durch Leerzeichen getrennt) |
+| `display_name` | `Option<String>` | lesbarer Name, z. B. von [`resolve_kegg_names`](#kegg-namen-auflösen) gesetzt; `label()` liefert `display_name`, sonst `name`, sonst `id` |
+| `synonyms` | `Vec<String>` | weitere Namen |
 | `kind` | `EntityKind` | Art |
 | `compartment` | `Option<String>` | Compartment-ID |
 | `initial_amount` | `Option<f64>` | Anfangsmenge/-konzentration (SBML) |
@@ -136,7 +181,8 @@ Konstruktor: `Entity::new(id, name, kind)`.
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
-| `id`, `name` | `String` | |
+| `id`, `name` | `String` | (bei KGML die KEGG-Kennung `rn:R00710`) |
+| `display_name`, `synonyms` | `Option<String>`, `Vec<String>` | lesbarer Name und weitere Namen; `label()` wie bei `Entity` |
 | `reversible` | `bool` | |
 | `reactants`, `products` | `Vec<StoichRef>` | Teilnehmer mit `entity: String` und `stoichiometry: f64` |
 | `modifiers` | `Vec<String>` | Entitäten ohne Stoffumsatz (Enzyme, Gene) |
@@ -168,7 +214,7 @@ Konvertierung ignoriert, wenn das Zielformat sie nicht kennt.
 
 | Format | Objekt | Schlüssel |
 |---|---|---|
-| KGML | Pathway | `kgml_<Attribut>` (z. B. `kgml_org`, `kgml_number`, `kgml_link`) |
+| KGML | Pathway | `kgml_number` |
 | KGML | Entity | `kgml_type` (Originaltyp, z. B. `ortholog`), `kgml_<Attribut>` |
 | KGML | Reaction | `kgml_entry` |
 | SBML | Pathway | `sbml_level_version`, `sbml_objective_sense` (`maximize`/`minimize`) |
@@ -252,6 +298,67 @@ Alle Funktionen sind Methoden von `Pathway` und prüfen ihre Argumente vorab.
 `eval_rule(rule: &str, present: &dyn Fn(&str) -> bool) -> Option<bool>` (in `edit`) wertet eine
 Gen-Regel (`and`, `or`, Klammern) aus; `None` bei fehlerhafter Regel.
 
+### KEGG-Namen auflösen
+
+KGML speichert nur Kennungen (`cpd:C00033`, `rn:R00710`, `ec:1.2.1.3`). Mit den KEGG-Flatfiles
+(`compound`, `glycan`, `reaction`, `enzyme`, auch `drug`; Format `ENTRY … /// `, plain oder `.gz`) lassen sich
+Namen und Details nachladen.
+
+**`KeggDb`** (`pathwaykit::keggdb`, aus der Crate-Wurzel):
+
+| Methode | Beschreibung |
+|---|---|
+| `KeggDb::new()` | leere Datenbank |
+| `parse(&str) -> Result<usize>` | liest Flatfile-Text, liefert die Zahl der Einträge; tolerant gegenüber CRLF, fehlendem Abschluss `///`, Unbekanntem |
+| `load_file(path) -> Result<usize>` | lädt eine Datei (gzip wird erkannt); mehrere Aufrufe addieren sich |
+| `KeggDb::from_files(&[path])` | mehrere Dateien auf einmal |
+| `get(id) -> Option<&KeggEntry>` | `C00033`, `cpd:C00033`, `G00143`, `R00710`, `rn:R00710`, `1.2.1.3`, `ec:1.2.1.3`, `EC 1.2.1.3` |
+| `len()`, `is_empty()`, `count(&KeggKind)`, `entries()` | Übersicht |
+
+**`KeggEntry`**: `id`, `kind` (`KeggKind::{Compound, Glycan, Drug, Reaction, Enzyme, Other}`), `names` (alle Namen aus `NAME`, der erste
+ist der Hauptname), `fields` (alle Felder zeilenweise). Hilfsmethoden: `name()` (Hauptname; Reaktionen ohne Namen: `DEFINITION`,
+Glykane ohne Namen: `COMPOSITION`), `formula()`, `exact_mass()`, `mol_weight()` (Glykane: `MASS`), `equation()`, `enzymes()`,
+`dblinks() -> Vec<(db, ids)>`, `field(key)`, `text(key)`.
+
+**`Pathway::resolve_kegg_names(&db, &ResolveOptions) -> ResolveReport`** sucht die Kennungen jeder Entität und Reaktion
+(Tokens `cpd:`, `gl:`, `dr:`, `rn:`, `ec:` im `name`, unpräfixierte `C…`/`G…`/`D…`/`R…`/EC-Nummern sowie die Xrefs
+`kegg.compound`, `kegg.glycan`, `kegg.drug`, `kegg.reaction`, `ec-code` – es funktioniert daher auch für BiGG-/COBRA-Modelle) und trägt ein:
+
+* `display_name` und `synonyms` (Hauptname und weitere Namen; bei mehreren Kennungen liefert die erste gefundene den Hauptnamen,
+  die anderen werden Synonyme);
+* mit `add_details`: `formula`, `mass` (Molekulargewicht), `extra["kegg_exact_mass"]`, bei Enzymen `extra["sysname"]`/`["class"]`, bei
+  Glykanen `extra["composition"]`, Xrefs aus `DBLINKS` (CAS, ChEBI als `CHEBI:…`, PubChem, KNApSAcK, …), bei Reaktionen EC-Nummern
+  (`ec-code`), `extra["equation"]` (mit Kennungen) und `extra["definition"]` (mit Namen);
+* mit `apply_stoichiometry`: Koeffizienten aus der `EQUATION` (KGML kennt keine). Nur Zahlen werden übernommen (`2 C00009`,
+  `0.5 C00010`); `n`, `(n+1)` bleiben bei 1. Gilt nur für Reaktionen mit genau einer Reaktionskennung; die Zeichenrichtung in KGML
+  darf der Gleichung entgegengesetzt sein;
+* mit `labels_from_graphics`: für Gene, Orthologe, Maps ohne Datenbankeintrag der Name aus der Karte (erstes Gensymbol
+  `ALDOA, ALDA, …` → `ALDOA`, Maps: Titel ohne `TITLE:`). Reine Kennungen (`K01905`, `C00033`) werden nicht als Namen übernommen.
+
+`name` und alle Kennungen bleiben unverändert; ein danach geschriebenes KGML ist daher gleich geblieben. Bereits gesetzte Werte werden nur mit
+`overwrite: true` ersetzt; ein zweiter Lauf ändert nichts. Die Schreiber für SBML, BioPAX (zusätzlich `bp:name` für Synonyme), GPML, COBRA
+JSON, GraphML und GML verwenden `label()`.
+
+**`ResolveReport`**: `entities`/`reactions` (gefunden), `unresolved_entities`/`unresolved_reactions` (IDs mit KEGG-Kennung, die nicht in der
+Datenbank stehen), `labeled_from_graphics`, `stoichiometry_updated`.
+
+```rust
+use pathwaykit::{KeggDb, ResolveOptions, read_file};
+
+fn main() -> pathwaykit::Result<()> {
+    let db = KeggDb::from_files(&["compound", "glycan", "reaction", "enzyme"])?;
+    let mut p = read_file("hsa00010.xml")?;
+    let report = p.resolve_kegg_names(&db, &ResolveOptions::default());
+    println!("{} Entitäten, {} Reaktionen aufgelöst; nicht gefunden: {:?}", report.entities, report.reactions, report.unresolved_entities);
+    println!("{}", p.entity("40").unwrap().label());          // Acetate
+    Ok(())
+}
+```
+
+Hinweis: Die KEGG-Dateien müssen die benötigten Einträge enthalten. Auszüge (wie die Beispieldateien mit nur einem Teil der
+Einträge) lösen nur diese auf; der Rest steht im Bericht. Ko-Kennungen (`ko:K…`) und Gene (`hsa:…`) benötigen eigene Datenbanken und werden
+nicht aufgelöst (Gene erhalten ersatzweise das Symbol aus der Karte).
+
 ### Struktur
 
 | Methode | Beschreibung |
@@ -298,6 +405,7 @@ Lesen:
 * `<entry>` → `Entity`; `id` = Eintrags-ID, `name` = KEGG-Kennungen (`cpd:…`, `hsa:…`, `ec:…`, `ko:…`),
   `type` → `EntityKind` (`compound`, `gene`/`ortholog`/`enzyme`, `group` → `Group` mit
   `components`, `map`/`pathway` → `Map`, sonst `Other`). Der Originaltyp bleibt in `extra["kgml_type"]`.
+* `<pathway>`-Attribute: `name`, `title`, `org` → `organism`, `link`/`image` → `meta.link`/`meta.image`; der Kommentar `Creation date:` → `meta.created`.
 * `<graphics>` → `Entity::graphics`.
 * KEGG-Kennungen werden zu `Xref`s (`kegg.compound`, `kegg.genes`, `ec-code`, …).
 * `<reaction name="rn:…">` → `Reaction`; Typ `reversible`/`irreversible` → `reversible`. Das
@@ -322,6 +430,8 @@ Flussgrenzen und Gen-Regeln gehen verloren.
 * Annotationen mit `bqbiol:is` / `isVersionOf` (identifiers.org-URIs) → `Xref`s; werden geschrieben.
 * Beim Schreiben werden Flussgrenzen als globale Parameter ausgegeben (Parameter-IDs kollidieren
   nicht mit Modell-IDs).
+
+IDs werden unverändert übernommen, also auch die SBML-Präfixe `M_`, `R_`, `G_` (COBRApy entfernt sie, hier bleiben sie bestehen; so bleibt das Schreiben verlustfrei). Zum Vergleich mit COBRA JSON oder MAT genügt es, die Präfixe wegzulassen (`examples/compare.rs`).
 
 Nicht ausgewertet: kinetische Gesetze, Regeln, Ereignisse, Einheiten, Funktionsdefinitionen.
 Ein Gen, das in einer Gen-Regel vorkommt, wird als `fbc:geneProduct` geschrieben und kann nicht
@@ -378,11 +488,78 @@ das XSD validiert und nicht in PathVisio geöffnet.
 entsteht dieselbe Struktur. Dieses Format ist nicht XML; `detect_format` erkennt es an der
 JSON-Struktur.
 
-### 6.6 Verlust bei der Konvertierung
+### 6.6 MATLAB MAT (COBRA Toolbox)
+
+`mat::{read_bytes, read_file}` – nur Lesen. MATLAB-Level-5-Dateien (`save -v5`/`-v7`), little und big endian,
+auch mit zlib-komprimierten Elementen (`miCOMPRESSED`). MAT v7.3 (HDF5) wird mit einer Fehlermeldung abgelehnt.
+Gelesen wird die erste Struct-Variable mit den Feldern `rxns` und `S`:
+
+| MAT-Feld | Modell |
+|---|---|
+| `mets`, `metNames`, `metFormulas`, `metCharge`/`metCharges` | Metabolite (Name, Formel, Ladung) |
+| Compartment | aus `comps`/`compNames`, sonst aus dem Suffix der ID (`_c`, `[c]`); bekannte Kürzel erhalten Namen (`c` → cytosol, `e` → extracellular space, …) |
+| `metKEGGID`, `metChEBIID`, `metHMDBID`, `metPubChemID`, `metBiGGID` | `Xref`s (Mehrfachwerte mit `;`) |
+| `genes` | Gen-Entitäten (nur IDs, MAT-Dateien enthalten keine Gen-Namen) |
+| `rxns`, `rxnNames`, `subSystems` | Reaktionen, Name, `extra["subsystem"]` |
+| `S` (dicht oder sparse) | Stöchiometrie (negativ = Edukt, positiv = Produkt) |
+| `lb`, `ub`, `c`, `rev` | Flussgrenzen, Zielfunktion, Reversibilität (`lb < 0`, sonst `rev`) |
+| `grRules` | `gene_rule` |
+| `rxnECNumbers`, `rxnKEGGID` | Reaktions-Xrefs |
+| `modelID`/`description`/`modelName`, `osenseStr`/`osense` | `id`/`name`, Zielrichtung (`extra["sbml_objective_sense"]`) |
+
+Nicht gelesen: `b`, `csense`, `rules`, Komplexzahlen, Objekte. Die Größen von `S`, `mets` und `rxns` müssen
+zusammenpassen, sonst gibt es `Error::Format`. Das Format hat keine Schreibfunktion.
+
+### 6.7 GraphML und GML (Graph-Export)
+
+`graphml::{write_string, write_string_with, write_file, write_file_with}` und dasselbe in `gml::`; nur Schreiben.
+Beide Formate beschreiben denselben gerichteten Graphen, den `export::build` aus dem Modell erzeugt.
+`write_string(&p, Format::GraphMl)` / `Format::Gml` verwenden die Standardoptionen.
+
+**`GraphOptions`** (Crate-Wurzel):
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `kind: GraphKind` | `Bipartite` | `Bipartite`: Entitäts- und Reaktionsknoten, Kanten Substrat → Reaktion → Produkt und Modifier → Reaktion (verlustfrei). `Species`: nur Entitätsknoten, eine Kante je Substrat/Produkt-Paar einer Reaktion. |
+| `ignore: Vec<String>` | leer | Entitäten, die samt ihren Kanten weggelassen werden (z. B. `atp_c`, `h2o_c`). |
+| `relations: bool` | `true` | `Pathway::relations` als Kanten vom Typ `relation` ausgeben. |
+
+**Knotenattribute:** `name`, `type` (`compound`, `gene`, `protein`, …, `reaction`), `compartment`, `formula`, `charge`, `mass`,
+`initialAmount`, `boundary`, `xrefs` (`db:id;db:id`), Layout `x`, `y`, `width`, `height`, `shape`, `fgColor`, `bgColor`;
+bei Reaktionen zusätzlich `reversible`, `lowerBound`, `upperBound`, `objective`, `geneRule`, `subsystem`.
+**Kantenattribute:** `type` (`substrate`, `product`, `modifier`, `reaction`, `relation`), `stoichiometry`, `reaction`; im Spezies-Graph
+`name` und `reversible`; bei Relationen `kind` und `subtypes` (`name=wert;…`).
+**Graphattribute:** `id`, `name`, `title`, `organism`, `source`, `graphType`, sowie die Metadaten (`description`, `version`, `created`,
+`lastModified`, `license`, `dataSource`, `link`, `authors`). Leere Werte werden weggelassen. Reversible Reaktionen haben
+keine Gegenkanten, sondern das Attribut `reversible`.
+
+*GraphML:* Knoten-ID = ID der Entität bzw. Reaktion. Für jedes verwendete Attribut wird ein `<key>` mit Typ
+(`string`, `double`, `long`, `boolean`) deklariert.
+*GML:* GML verlangt ganzzahlige Knoten-IDs; sie werden fortlaufend vergeben, die Modell-ID steht in `label` (so benennt
+NetworkX die Knoten). Der Anzeigename steht in `name`. Strings sind 7-Bit-sauber (`&quot;`, `&amp;`, `&#NNN;`), Wahrheitswerte
+sind `0`/`1`, Reals haben stets einen Dezimalpunkt, Koordinaten stehen in einem `graphics [ x y w h ]`-Block. Mehrfachkanten
+(mehrere Reaktionen zwischen zwei Spezies) werden mit `multigraph 1` gekennzeichnet.
+
+Mit NetworkX gelesen (`read_graphml`, `read_gml`) ergeben beide Formate gleiche Knoten, Kanten und Attribute, auch bei
+Sonderzeichen. Cytoscape, Gephi und yEd wurden nicht ausprobiert.
+
+```rust
+use pathwaykit::{GraphKind, GraphOptions, gml, graphml};
+
+fn demo(p: &pathwaykit::Pathway) -> pathwaykit::Result<()> {
+    graphml::write_file(p, "netz.graphml")?;
+    let opts = GraphOptions { kind: GraphKind::Species, ignore: vec!["atp_c".into()], ..Default::default() };
+    gml::write_file_with(p, "spezies.gml", &opts)
+}
+```
+
+### 6.8 Verlust bei der Konvertierung
 
 | Von → nach | Geht verloren |
 |---|---|
 | KGML/GPML → SBML/BioPAX/COBRA | Relationen, Layout; Stöchiometrie ist 1 |
+| beliebig → GraphML/GML | Modell-Formatdetails wie Gen-Namen-Zuordnung, Sequenzen, Komponenten von Komplexen; das Ergebnis ist ein Graph, keine Modelldatei (nicht wieder lesbar) |
+| MAT → SBML/COBRA JSON | Gen-Namen fehlen von vornherein; Flussgrenzen, Ziel und Gen-Regeln bleiben erhalten |
 | SBML/COBRA → KGML/GPML | Stöchiometrie, Flussgrenzen, Gen-Regeln, Ziel |
 | SBML/COBRA → BioPAX | Flussgrenzen, Ziel, Gen-Regeln |
 | BioPAX → andere | Details, die das Modell nicht kennt (Provenienz, Evidenz, Pathway-Schritte) |
@@ -599,7 +776,7 @@ fn demo(a: &mut pathwaykit::Pathway, b: &pathwaykit::Pathway) -> pathwaykit::Res
 ```
 
 **Kommandozeilenwerkzeuge** (Beispiele): `cargo run --release --example check datei.xml` liest
-und validiert eine Datei und schreibt sie in alle Formate; `recon` und `recon_fba` laden RECON1;
+und validiert eine Datei und schreibt sie in alle Formate; `resolve` löst KEGG-Kennungen mit Flatfiles auf; `export` schreibt GraphML und GML (optional als Spezies-Graph mit `ignore`-Liste); `compare` liest mehrere Modelldateien (auch `.gz`/`.mat`), vergleicht sie mit der ersten und führt FBA aus; `meta` zeigt den Dateikopf; `recon` und `recon_fba` laden RECON1;
 `fuzz` prüft die Robustheit; `xcheck` exportiert Daten für die Gegenprüfung mit scipy.
 
 ---
@@ -621,6 +798,10 @@ einer Sekunde möglich, FBA in etwa einer Sekunde. FVA und Knockout-Scans lösen
 ein LP und dauern bei genomweiten Modellen entsprechend. Nullraum und Erhaltungsrelationen sind
 dichte Berechnungen für kleine bis mittlere Netze.
 
+**Warum steht in meinem KGML nur `cpd:C00033`?** KGML enthält nur Kennungen. [Mit den KEGG-Flatfiles](#kegg-namen-auflösen) lassen sich Namen, Formeln und Gleichungen nachladen.
+
+**Kann ich GraphML oder GML wieder einlesen?** Nein, beide sind reine Ausgabeformate für Visualisierung und Netzwerkanalyse.
+
 **Kann ich Turtle/N-Triples (BioPAX) lesen?** Nein, nur RDF/XML. Level 2 wird abgelehnt.
 
 **Ist das GPML-Schreiben PathVisio-kompatibel?** Die Ausgabe folgt GPML 2013a und liest sich
@@ -629,4 +810,4 @@ wieder ein, wurde aber nicht gegen das XSD validiert oder in PathVisio geprüft.
 **Thread-Sicherheit.** Alle Typen sind normale Datenstrukturen ohne globalen Zustand; `&Pathway` kann
 von mehreren Threads gelesen werden.
 
-**Lizenz.** MIT Lizenz
+**Lizenz.** MIT-Lizenz.

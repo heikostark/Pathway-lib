@@ -210,6 +210,139 @@ fn annotation(meta: &str, xrefs: &[Xref]) -> Option<Element> {
     Some(Element::new("annotation").with_child(rdf))
 }
 
+const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
+const NS_DCTERMS: &str = "http://purl.org/dc/terms/";
+const NS_VCARD: &str = "http://www.w3.org/2001/vcard-rdf/3.0#";
+const MODEL_META: &str = "model_meta";
+
+/// Bring a date into W3CDTF (as SBML requires); `None` if the notation is not understood.
+fn to_w3cdtf(s: &str) -> Option<String> {
+    let s = s.trim();
+    let b = s.as_bytes();
+    if b.len() >= 4 && b[..4].iter().all(u8::is_ascii_digit) && s.get(4..5) == Some("-") {
+        return Some(s.to_string());
+    }
+    // M/D/YYYY
+    let parts: Vec<&str> = s.split('/').collect();
+    if let [m, d, y] = parts[..] {
+        if let (Ok(m), Ok(d), Ok(y)) = (m.parse::<u32>(), d.parse::<u32>(), y.trim().parse::<u32>()) {
+            return Some(format!("{y:04}-{m:02}-{d:02}"));
+        }
+    }
+    // Mon D, YYYY [HH:MM:SS [+ZZZZ]]
+    let mut it = s.split_whitespace();
+    let mon = it.next()?;
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let m = months.iter().position(|x| mon.starts_with(x))? + 1;
+    let d: u32 = it.next()?.trim_end_matches(',').parse().ok()?;
+    let y: u32 = it.next()?.parse().ok()?;
+    let mut out = format!("{y:04}-{m:02}-{d:02}");
+    if let Some(t) = it.next() {
+        out.push_str(&format!("T{t}"));
+        match it.next() {
+            Some(z) if z.len() == 5 && (z.starts_with('+') || z.starts_with('-')) => {
+                out.push_str(&format!("{}:{}", &z[..3], &z[3..]));
+            }
+            _ => out.push('Z'),
+        }
+    }
+    Some(out)
+}
+
+/// Notes, creators, dates and cross-references of the `<model>` element.
+fn read_model_meta(model: &Element, p: &mut Pathway) {
+    if let Some(n) = model.child("notes") {
+        let paras: Vec<String> = n.descendants().into_iter().filter(|d| d.local_name() == "p").map(|d| d.text()).filter(|t| !t.is_empty()).collect();
+        let text = if paras.is_empty() { n.descendants().into_iter().map(|d| d.text()).collect::<Vec<_>>().join(" ").trim().to_string() } else { paras.join("\n") };
+        let text = if text.is_empty() { n.text() } else { text };
+        if !text.is_empty() {
+            p.meta.description = Some(text);
+        }
+    }
+    if let Some(ann) = model.child("annotation") {
+        let w3c = |e: &Element| e.descendants().into_iter().find(|d| d.local_name() == "W3CDTF").map(|d| d.text()).filter(|t| !t.is_empty());
+        for d in ann.descendants() {
+            match d.local_name() {
+                "created" => p.meta.created = w3c(d).or(p.meta.created.take()),
+                "modified" => p.meta.last_modified = w3c(d).or(p.meta.last_modified.take()),
+                "creator" => {
+                    for li in d.descendants().into_iter().filter(|x| x.local_name() == "li") {
+                        let field = |n: &str| li.descendants().into_iter().find(|x| x.local_name().eq_ignore_ascii_case(n)).map(|x| x.text()).filter(|t| !t.is_empty());
+                        let name = [field("Given"), field("Family")].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                        let name = if name.is_empty() { field("Orgname").unwrap_or_default() } else { name };
+                        if !name.is_empty() {
+                            p.meta.authors.push(name);
+                        }
+                        if p.meta.email.is_none() {
+                            p.meta.email = field("EMAIL");
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    p.meta.xrefs = xrefs_of(model);
+}
+
+fn model_annotation(p: &Pathway) -> Option<Element> {
+    let m = &p.meta;
+    let created = m.created.as_deref().and_then(to_w3cdtf);
+    let modified = m.last_modified.as_deref().and_then(to_w3cdtf);
+    if m.authors.is_empty() && created.is_none() && modified.is_none() && m.xrefs.is_empty() {
+        return None;
+    }
+    let mut desc = Element::new("rdf:Description").with_attr("rdf:about", format!("#{MODEL_META}"));
+    if !m.authors.is_empty() {
+        let mut bag = Element::new("rdf:Bag");
+        for (i, a) in m.authors.iter().enumerate() {
+            let (given, family) = a.rsplit_once(' ').unwrap_or(("", a.as_str()));
+            let mut name = Element::new("vCard:N");
+            name.push(Element::new("vCard:Family").with_text(family));
+            if !given.is_empty() {
+                name.push(Element::new("vCard:Given").with_text(given));
+            }
+            let mut li = Element::new("rdf:li").with_attr("rdf:parseType", "Resource").with_child(name);
+            if let (0, Some(e)) = (i, &m.email) {
+                li.push(Element::new("vCard:EMAIL").with_text(e.clone()));
+            }
+            bag.push(li);
+        }
+        desc.push(Element::new("dc:creator").with_child(bag));
+    }
+    for (tag, v) in [("dcterms:created", created), ("dcterms:modified", modified)] {
+        if let Some(v) = v {
+            desc.push(Element::new(tag).with_attr("rdf:parseType", "Resource").with_child(Element::new("dcterms:W3CDTF").with_text(v)));
+        }
+    }
+    for (tag, taxon) in [("bqbiol:hasTaxon", true), ("bqbiol:is", false)] {
+        let mut bag = Element::new("rdf:Bag");
+        for x in m.xrefs.iter().filter(|x| (x.db == "taxonomy") == taxon) {
+            let uri = if x.db == "url" { x.id.clone() } else { format!("https://identifiers.org/{}/{}", x.db, x.id) };
+            bag.push(Element::new("rdf:li").with_attr("rdf:resource", uri));
+        }
+        if bag.elements().next().is_some() {
+            desc.push(Element::new(tag).with_child(bag));
+        }
+    }
+    let rdf = Element::new("rdf:RDF")
+        .with_attr("xmlns:rdf", NS_RDF)
+        .with_attr("xmlns:dc", NS_DC)
+        .with_attr("xmlns:dcterms", NS_DCTERMS)
+        .with_attr("xmlns:vCard", NS_VCARD)
+        .with_attr("xmlns:bqbiol", NS_BQBIOL)
+        .with_child(desc);
+    Some(Element::new("annotation").with_child(rdf))
+}
+
+fn model_notes(text: &str) -> Element {
+    let mut body = Element::new("body").with_attr("xmlns", "http://www.w3.org/1999/xhtml");
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        body.push(Element::new("p").with_text(line.trim()));
+    }
+    Element::new("notes").with_child(body)
+}
+
 // ───────────────────────── reading ─────────────────────────
 
 fn num(e: &Element, key: &str) -> Option<f64> {
@@ -233,6 +366,7 @@ pub fn read_str(xml: &str) -> Result<Pathway> {
         source: Format::Sbml,
         ..Default::default()
     };
+    read_model_meta(model, &mut p);
     if let (Some(l), Some(v)) = (root.attr("level"), root.attr("version")) {
         p.extra.insert("sbml_level_version".into(), format!("{l}.{v}"));
     }
@@ -491,6 +625,13 @@ pub fn write_string(p: &Pathway) -> Result<String> {
 
     let mut model = Element::new("model").with_attr("id", model_id.clone()).with_attr("name", p.name.clone());
     model.set_attr("fbc:strict", "false");
+    if let Some(d) = p.meta.description.as_ref().filter(|d| !d.trim().is_empty()) {
+        model.push(model_notes(d));
+    }
+    if let Some(a) = model_annotation(p) {
+        model.set_attr("metaid", MODEL_META);
+        model.push(a);
+    }
 
     // reactions are built first (they allocate bound parameters)
     let mut lreact = Element::new("listOfReactions");
@@ -498,7 +639,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
         let rid = ent_id(&r.id);
         let mut re = Element::new("reaction")
             .with_attr("id", rid.clone())
-            .with_attr("name", r.name.clone())
+            .with_attr("name", r.label().to_string())
             .with_attr("reversible", r.reversible.to_string())
             .with_attr("fast", "false");
         if !r.xrefs.is_empty() {
@@ -576,7 +717,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
         let mut g = Element::new("fbc:geneProduct")
             .with_attr("fbc:id", id.clone())
             .with_attr("fbc:label", label)
-            .with_attr("fbc:name", e.name.clone());
+            .with_attr("fbc:name", e.label().to_string());
         if !e.xrefs.is_empty() {
             g.set_attr("metaid", format!("meta_{id}"));
             if let Some(a) = annotation(&format!("meta_{id}"), &e.xrefs) {
@@ -633,7 +774,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
             .unwrap_or_else(|| "default".into());
         let mut s = Element::new("species")
             .with_attr("id", id.clone())
-            .with_attr("name", e.name.clone())
+            .with_attr("name", e.label().to_string())
             .with_attr("compartment", comp)
             .with_attr("hasOnlySubstanceUnits", "false")
             .with_attr("boundaryCondition", e.boundary.to_string())

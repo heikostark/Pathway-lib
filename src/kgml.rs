@@ -59,11 +59,18 @@ pub fn read_str(xml: &str) -> Result<Pathway> {
         source: Format::Kgml,
         ..Default::default()
     };
-    for key in ["number", "image", "link"] {
-        if let Some(v) = root.attr(key) {
-            p.extra.insert(format!("kgml_{key}"), v.to_string());
-        }
+    if let Some(v) = root.attr("number") {
+        p.extra.insert("kgml_number".into(), v.to_string());
     }
+    p.meta.image = root.attr("image").map(str::to_string);
+    p.meta.link = root.attr("link").map(str::to_string);
+    // the KEGG header comment `<!-- Creation date: ... -->` is not part of the element tree
+    p.meta.created = xml
+        .split("<!--")
+        .skip(1)
+        .filter_map(|c| c.split("-->").next())
+        .find_map(|c| c.trim().strip_prefix("Creation date:").map(|d| d.trim().to_string()))
+        .filter(|d| !d.is_empty());
 
     for en in root.children_named("entry") {
         let id = en.attr("id").ok_or_else(|| format_err(FMT, "<entry> without id"))?;
@@ -212,8 +219,8 @@ pub fn write_string(p: &Pathway) -> Result<String> {
     if let Some(t) = &p.title {
         root.set_attr("title", t.clone());
     }
-    for key in ["image", "link"] {
-        if let Some(v) = p.extra.get(&format!("kgml_{key}")) {
+    for (key, v) in [("image", &p.meta.image), ("link", &p.meta.link)] {
+        if let Some(v) = v {
             root.set_attr(key, v.clone());
         }
     }
@@ -320,7 +327,16 @@ pub fn write_string(p: &Pathway) -> Result<String> {
             root.children.insert(first_non_entry + i, crate::xml::Node::Element(s));
         }
     }
-    root.to_document()
+    let doc = root.to_document()?;
+    match &p.meta.created {
+        // keep the KEGG header comment; "--" is not allowed inside XML comments
+        Some(c) if !c.trim().is_empty() => {
+            let c = c.replace("--", "- -");
+            let (decl, rest) = doc.split_once('\n').unwrap_or((doc.as_str(), ""));
+            Ok(format!("{decl}\n<!-- Creation date: {} -->\n{rest}", c.trim()))
+        }
+        _ => Ok(doc),
+    }
 }
 
 pub fn write_file(p: &Pathway, path: impl AsRef<Path>) -> Result<()> {

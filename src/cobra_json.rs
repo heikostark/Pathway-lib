@@ -46,6 +46,31 @@ pub fn read_str(json_text: &str) -> Result<Pathway> {
     let id = obj.get("id").and_then(Value::as_str).unwrap_or("model").to_string();
     let mut p = Pathway { id: id.clone(), name: obj.get("name").and_then(Value::as_str).unwrap_or(&id).to_string(), source: Format::CobraJson, ..Default::default() };
 
+    p.meta.version = match obj.get("version") {
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    };
+    match obj.get("notes") {
+        Some(Value::String(s)) if !s.is_empty() => p.meta.description = Some(s.clone()),
+        Some(Value::Object(n)) => {
+            for (k, v) in n {
+                let text = match v {
+                    Value::String(s) => s.clone(),
+                    Value::Null => continue,
+                    other => other.to_string(),
+                };
+                if k == "description" && p.meta.description.is_none() {
+                    p.meta.description = Some(text);
+                } else {
+                    p.meta.comments.push(Comment { source: k.clone(), text });
+                }
+            }
+        }
+        _ => {}
+    }
+    p.meta.xrefs = annotation_xrefs(obj.get("annotation"));
+
     if let Some(Value::Object(c)) = obj.get("compartments") {
         for (cid, name) in c {
             p.compartments.push(Compartment { id: cid.clone(), name: name.as_str().unwrap_or(cid).to_string(), size: None });
@@ -118,7 +143,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
         .iter()
         .filter(|e| !is_gene(e) && e.kind != EntityKind::Gene)
         .map(|e| {
-            let mut m = json!({"id": e.id, "name": e.name, "annotation": xrefs_annotation(&e.xrefs)});
+            let mut m = json!({"id": e.id, "name": e.label(), "annotation": xrefs_annotation(&e.xrefs)});
             if let Some(c) = &e.compartment { m["compartment"] = json!(c); }
             if let Some(c) = e.charge { m["charge"] = json!(c); }
             if let Some(f) = &e.formula { m["formula"] = json!(f); }
@@ -129,7 +154,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
         .entities
         .iter()
         .filter(|e| e.kind == EntityKind::Gene)
-        .map(|e| json!({"id": e.id, "name": e.name, "annotation": xrefs_annotation(&e.xrefs)}))
+        .map(|e| json!({"id": e.id, "name": e.label(), "annotation": xrefs_annotation(&e.xrefs)}))
         .collect();
     let reactions: Vec<Value> = p
         .reactions
@@ -140,7 +165,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
             for s in &r.products { *ms.entry(s.entity.clone()).or_insert(json!(0.0)) = json!(s.stoichiometry); }
             let (lb, ub) = r.bounds(1000.0);
             let mut o = json!({
-                "id": r.id, "name": r.name, "metabolites": ms,
+                "id": r.id, "name": r.label(), "metabolites": ms,
                 "lower_bound": lb, "upper_bound": ub,
                 "gene_reaction_rule": r.gene_rule.clone().unwrap_or_default(),
                 "annotation": xrefs_annotation(&r.xrefs),
@@ -151,8 +176,18 @@ pub fn write_string(p: &Pathway) -> Result<String> {
         })
         .collect();
     let comps: Map<String, Value> = p.compartments.iter().map(|c| (c.id.clone(), json!(c.name))).collect();
+    let mut notes = Map::new();
+    if let Some(d) = &p.meta.description {
+        notes.insert("description".into(), json!(d));
+    }
+    for c in &p.meta.comments {
+        if !c.source.is_empty() && c.source != "description" {
+            notes.insert(c.source.clone(), json!(c.text));
+        }
+    }
     Ok(serde_json::to_string_pretty(&json!({
-        "id": p.id, "name": p.name, "version": "1",
+        "id": p.id, "name": p.name, "version": p.meta.version.clone().unwrap_or_else(|| "1".into()),
+        "notes": notes, "annotation": xrefs_annotation(&p.meta.xrefs),
         "metabolites": metabolites, "reactions": reactions, "genes": genes, "compartments": comps,
     }))?)
 }

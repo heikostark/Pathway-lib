@@ -9,6 +9,11 @@
 | **BioPAX** | ✅ Level 3 (RDF/XML) | ✅ Level 3 | Physical Entities, Konversionen, Katalyse, Xrefs, Compartments, Sequenzen |
 | **GPML** (PathVisio / WikiPathways) | ✅ 2007 – 2013a | ✅ 2013a | Zeichnung wird in Reaktionen und Relationen übersetzt |
 | **COBRA JSON** (COBRApy / BiGG) | ✅ | ✅ | über `serde_json` |
+| **MATLAB MAT** (COBRA Toolbox, Level 5) | ✅ | – | Modell-Struct mit `S`, `rxns`, `mets`, …; unkomprimiert und `miCOMPRESSED` |
+| **GraphML** | – | ✅ | für Cytoscape, Gephi, yEd, NetworkX, igraph; bipartiter oder Spezies-Graph |
+| **GML** | – | ✅ | Graph Modelling Language, gleiche Graphen wie GraphML, 7-Bit-sauber |
+
+Alle Formate können zusätzlich **gzip-komprimiert** (`.xml.gz`, `.json.gz`, `.mat.gz`) gelesen werden; `read_file` und `read_bytes` erkennen das selbst.
 
 Alle Formate werden in **ein gemeinsames Modell** (`Pathway`) gelesen. Dadurch lassen sich Dateien
 direkt zwischen den Formaten konvertieren, mit denselben Funktionen bearbeiten und mit denselben
@@ -38,9 +43,9 @@ Algorithmen analysieren.
 
 ## Funktionsumfang
 
-- **Ein-/Ausgabe** in fünf Formaten, mit automatischer Formaterkennung (`read_str`, `read_file`)
+- **Ein-/Ausgabe** in fünf Formaten sowie MATLAB-MAT-Dateien (nur lesen), GraphML und GML (nur schreiben) und gzip, mit automatischer Formaterkennung (`read_str`, `read_file`)
   und Direktkonvertierung (`convert`, `write_string`).
-- **Gemeinsames Modell** mit Entitäten (Metabolite, Gene, Proteine, Komplexe, Gruppen, Maps),
+- **Gemeinsames Modell** mit Metadaten (Beschreibung, Version, Datumsangaben, Autoren, Lizenz, Datenquelle, Links) sowie Entitäten (Metabolite, Gene, Proteine, Komplexe, Gruppen, Maps),
   Reaktionen (Stöchiometrie, Modifier, Flussgrenzen, Zielfunktion, Gen-Regeln), Relationen,
   Compartments, Cross-References (`Xref`) und Layout-Informationen. Das Modell ist
   `serde`-fähig und kann als JSON gespeichert werden.
@@ -122,6 +127,9 @@ BioPAX document   : 3464 bytes
 ```text
 Pathway
 ├── id, name, title, organism, source (Format)
+├── meta         : Metadata              description, version, created, last_modified, authors,
+│                                        maintainer, email, license, data_source, link, image,
+│                                        xrefs, comments
 ├── compartments : Vec<Compartment>      id, name, size
 ├── entities     : Vec<Entity>           id, name, kind, compartment, charge, boundary,
 │                                        xrefs, graphics, components, formula, mass, sequence
@@ -156,6 +164,44 @@ wiederhergestellt.
 Beim Konvertieren gehen Informationen verloren, die das Zielformat nicht darstellen kann
 (z. B. KGML-Relationen beim Schreiben von SBML). Details zu jedem Format stehen in der
 [Dokumentation](docs/DOKUMENTATION.md#6-formate-im-detail).
+
+## KEGG-Namen auflösen
+
+KGML enthält nur Kennungen. Mit den KEGG-Flatfiles (`compound`, `glycan`, `reaction`, `enzyme`, plain oder `.gz`) werden
+Namen, Synonyme, Formeln, Massen, EC-Nummern, Xrefs und die Stöchiometrie aus den Reaktionsgleichungen nachgeladen:
+
+```rust
+use pathwaykit::{KeggDb, ResolveOptions, read_file};
+
+# fn demo() -> pathwaykit::Result<()> {
+let db = KeggDb::from_files(&["compound", "glycan", "reaction", "enzyme"])?;
+let mut p = read_file("hsa00010.xml")?;
+let report = p.resolve_kegg_names(&db, &ResolveOptions::default());
+println!("{}", p.entity("40").unwrap().label());       // "Acetate" statt "cpd:C00033"
+println!("nicht gefunden: {:?}", report.unresolved_entities);
+# Ok(()) }
+```
+
+Die Kennungen bleiben erhalten (KGML wird unverändert zurückgeschrieben); SBML, BioPAX, GPML, COBRA JSON, GraphML und
+GML verwenden den lesbaren Namen. Es funktioniert auch für Modelle mit KEGG-Xrefs (BiGG/COBRA).
+
+## Graph-Export (GraphML und GML)
+
+```rust
+use pathwaykit::{GraphKind, GraphOptions, Format, gml, graphml, read_file, write_string};
+
+# fn demo() -> pathwaykit::Result<()> {
+let p = read_file("e_coli_core.json.gz")?;
+std::fs::write("netz.graphml", write_string(&p, Format::GraphMl)?)?;   // bipartiter Graph
+// Spezies-Graph ohne Währungsmetabolite
+let opts = GraphOptions { kind: GraphKind::Species, ignore: vec!["atp_c".into(), "h2o_c".into()], relations: true };
+gml::write_file_with(&p, "spezies.gml", &opts)?;
+# Ok(()) }
+```
+
+Beide Formate enthalten alle Knoten- und Kantenattribute (Name, Typ, Compartment, Formel, Flussgrenzen,
+Gen-Regel, Koordinaten, Stöchiometrie, …) sowie die Metadaten des Pathways. Sie sind reine Ausgabeformate
+und können nicht gelesen werden.
 
 ## Pathways bearbeiten
 
@@ -219,6 +265,7 @@ p.write_fasta(std::fs::File::create("out.fasta")?)?;
 | `good_lp` (`microlp`) | lineare Programme für FBA/FVA |
 | `bio` (rust-bio) | FASTA-Ein-/Ausgabe, GC-Gehalt |
 | `bio_files` | SDF-Parser (Formel und Masse) |
+| `flate2` | gzip- und zlib-Dekompression (`.gz`, MAT-Dateien) |
 | `thiserror` | Fehlertypen |
 
 ```text
@@ -229,8 +276,10 @@ p.write_fasta(std::fs::File::create("out.fasta")?)?;
 
 ## Qualitätssicherung
 
-- **34 Tests** und ein Doctest: Roundtrips, Konvertierungen zwischen allen Formaten, Randfälle,
+- **65 Tests** und ein Doctest: Roundtrips, Konvertierungen zwischen allen Formaten, Randfälle,
   Editierfunktionen, Analysen, Regressionstests für gefundene Fehler.
+- **KEGG**: die vier Glykolyse-Maps (`ec`, `hsa`, `ko`, `rn` 00010) werden vollständig gelesen (Einträge, Relationen, Reaktionen); die Flatfiles `compound`/`glycan`/`reaction`/`enzyme` werden geparst und gegen eine unabhängige Zählung geprüft.
+- **e_coli_core** (BiGG) als JSON, SBML und MAT, jeweils plain und `.gz`: alle sechs Dateien liefern dasselbe Modell (72 Metabolite, 137 Gene, 95 Reaktionen, FBA-Optimum 0,873922); die MAT-Matrix stimmt mit scipy überein.
 - **Echte Dateien**: sechs KEGG-KGML-Dateien (verschiedene Organismen und Pathway-Typen), eine
   WikiPathways-GPML-Datei sowie das Modell **RECON1** (SBML 14,5 MB und COBRA JSON, 2766
   Metabolite, 1905 Gene, 3741 Reaktionen; beide Dateien ergeben dasselbe Modell).
@@ -262,6 +311,8 @@ Messwerte im Release-Build für RECON1 (3741 Reaktionen):
 - **SBML**: Kinetische Gesetze, Regeln, Ereignisse und Einheiten werden nicht ausgewertet. Ein
   Gen, das in einer Gen-Regel vorkommt, wird als `fbc:geneProduct` geschrieben und kann nicht
   zusätzlich Modifier sein.
+- **KEGG-Namen**: nur Kennungen, die in den geladenen Flatfiles stehen (`ko:`- und Gen-Kennungen haben keine Datenbank; Gene erhalten ersatzweise das Symbol aus der Karte).
+- **MAT**: nur Lesen, nur Level 5 (`-v5`/`-v7`); MAT v7.3 (HDF5) wird abgelehnt. Gen-Namen fehlen in MAT-Dateien (nur IDs).
 - **BioPAX**: nur Level 3 und nur RDF/XML. Level 2 wird mit einer Fehlermeldung abgelehnt.
 - **GPML**: Shapes, States, Infobox und das eingebettete BioPAX werden nicht übernommen. Die
   geschriebene GPML-2013a-Datei wurde nur durch Wiedereinlesen geprüft, nicht gegen das XSD
@@ -273,7 +324,7 @@ Messwerte im Release-Build für RECON1 (3741 Reaktionen):
 - **Nullraum** und **Erhaltungsrelationen** nutzen eine dichte Eigenzerlegung und sind für kleine
   bis mittlere Netze gedacht, nicht für genomweite Modelle.
 - **Summenformel aus SDF** zählt nur explizit angegebene Atome (implizite Wasserstoffe fehlen).
-- **Lizenz**: noch nicht festgelegt.
+- **Lizenz**: MIT.
 
 ## Projektstruktur
 
@@ -288,12 +339,14 @@ pathwaykit/
 │   ├── model.rs              gemeinsames Datenmodell
 │   ├── error.rs              Fehlertyp
 │   ├── xml.rs                XML-Baum auf Basis von quick-xml
-│   ├── kgml.rs  sbml.rs  biopax.rs  gpml.rs  cobra_json.rs     Formate
+│   ├── kgml.rs  sbml.rs  biopax.rs  gpml.rs  cobra_json.rs  mat.rs   Formate
+│   ├── graphml.rs  gml.rs  export.rs   Graph-Export (GraphML, GML)
+│   ├── keggdb.rs             KEGG-Flatfiles und Namensauflösung
 │   ├── edit.rs               Bearbeitungsfunktionen
 │   ├── graph.rs              petgraph-Analysen
 │   ├── stoich.rs             Stöchiometriematrix, Nullräume
 │   ├── fba.rs                FBA, FVA, Knockouts
 │   └── seq.rs                FASTA und SDF
 ├── tests/                    Integrationstests und Testdaten (tests/data)
-└── examples/                 quickstart, check, fuzz, recon, recon_fba, xcheck
+└── examples/                 quickstart, check, compare, meta, export, resolve, fuzz, recon, recon_fba, xcheck
 ```

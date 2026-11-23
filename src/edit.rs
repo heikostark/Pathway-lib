@@ -328,6 +328,7 @@ impl Pathway {
             title: self.title.clone(),
             organism: self.organism.clone(),
             source: self.source,
+            meta: self.meta.clone(),
             parameters: self.parameters.clone(),
             extra: self.extra.clone(),
             ..Default::default()

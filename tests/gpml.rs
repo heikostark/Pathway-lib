@@ -10,7 +10,7 @@ fn wikipathways_file_is_interpreted() {
     assert_eq!(p.source, Format::Gpml);
     assert_eq!(p.name, "Synthesis and Degradation of Ketone Bodies");
     assert_eq!(p.organism.as_deref(), Some("Mus musculus"));
-    assert_eq!(p.extra["gpml_license"], "CC BY 2.0");
+    assert_eq!(p.meta.license.as_deref(), Some("CC BY 2.0"));
     p.validate().unwrap();
 
     // 5 gene products + 6 metabolites + 5 labels that lines refer to
@@ -44,7 +44,7 @@ fn wikipathways_file_is_interpreted() {
     // links to other pathways become relations to Map entities
     assert!(p.relations.iter().any(|r| r.from == "f99" && r.to == "c2a"));
     assert_eq!(p.entity("f99").unwrap().kind, EntityKind::Map);
-    assert!(p.extra["comment:WikiPathways-description"].starts_with("Ketone bodies are"));
+    assert!(p.meta.description.as_deref().unwrap().starts_with("Ketone bodies are"));
 }
 
 #[test]

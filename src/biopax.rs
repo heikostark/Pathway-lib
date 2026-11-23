@@ -207,7 +207,24 @@ pub fn read_str(xml: &str) -> Result<Pathway> {
         p.name = ctx.display_name(pw, &p.id);
         if let Some((_, bs)) = ctx.targets(pw, "organism").into_iter().next() {
             p.organism = Some(ctx.display_name(bs, ""));
+            p.meta.xrefs.extend(ctx.xrefs(bs));
         }
+        let m = &mut p.meta;
+        m.xrefs.extend(ctx.xrefs(pw));
+        m.license = pw.child("availability").map(|c| c.text()).filter(|s| !s.is_empty());
+        m.data_source = ctx
+            .targets(pw, "dataSource")
+            .into_iter()
+            .next()
+            .map(|(_, ds)| ctx.display_name(ds, ""))
+            .filter(|s| !s.is_empty());
+        for c in pw.children_named("comment") {
+            let text = c.text();
+            if !text.is_empty() {
+                m.comments.push(Comment { source: String::new(), text });
+            }
+        }
+        p.title = pw.child("standardName").map(|c| c.text()).filter(|s| !s.is_empty() && *s != p.name);
     } else {
         p.id = "biopax".into();
         p.name = "biopax".into();
@@ -395,7 +412,10 @@ pub fn write_string(p: &Pathway) -> Result<String> {
     for e in &p.entities {
         let id = &idmap[&e.id];
         let mut el = Element::new(format!("bp:{}", class_of(e.kind))).with_attr("rdf:ID", id.clone());
-        el.push(text_prop("bp:displayName", "string", if e.name.is_empty() { e.id.clone() } else { e.name.clone() }));
+        el.push(text_prop("bp:displayName", "string", e.label().to_string()));
+        for s in &e.synonyms {
+            el.push(text_prop("bp:name", "string", s.clone()));
+        }
         if let Some(c) = &e.compartment {
             if let Some(l) = loc_ids.get(c) {
                 el.push(resource("bp:cellularLocation", l));
@@ -432,7 +452,10 @@ pub fn write_string(p: &Pathway) -> Result<String> {
     for r in &p.reactions {
         let id = idmap[&r.id].clone();
         let mut el = Element::new("bp:BiochemicalReaction").with_attr("rdf:ID", id.clone());
-        el.push(text_prop("bp:displayName", "string", if r.name.is_empty() { r.id.clone() } else { r.name.clone() }));
+        el.push(text_prop("bp:displayName", "string", r.label().to_string()));
+        for s in &r.synonyms {
+            el.push(text_prop("bp:name", "string", s.clone()));
+        }
         for (prop, list) in [("bp:left", &r.reactants), ("bp:right", &r.products)] {
             for s in list {
                 if let Some(eid) = idmap.get(&s.entity) {
@@ -481,8 +504,33 @@ pub fn write_string(p: &Pathway) -> Result<String> {
 
     let mut pw = Element::new("bp:Pathway").with_attr("rdf:ID", pathway_id);
     pw.push(text_prop("bp:displayName", "string", if p.name.is_empty() { p.id.clone() } else { p.name.clone() }));
+    if let Some(t) = p.title.as_ref().filter(|t| !t.is_empty()) {
+        pw.push(text_prop("bp:standardName", "string", t.clone()));
+    }
     if let Some(bs) = idmap.get("\u{0}organism") {
         pw.push(resource("bp:organism", bs));
+    }
+    if let Some(ds) = &p.meta.data_source {
+        let id = fresh("provenance", &mut used);
+        root.push(
+            Element::new("bp:Provenance")
+                .with_attr("rdf:ID", id.clone())
+                .with_child(text_prop("bp:displayName", "string", ds.clone())),
+        );
+        pw.push(resource("bp:dataSource", &id));
+    }
+    if let Some(l) = &p.meta.license {
+        pw.push(text_prop("bp:availability", "string", l.clone()));
+    }
+    for c in &p.meta.comments {
+        pw.push(text_prop("bp:comment", "string", c.text.clone()));
+    }
+    if let Some(d) = &p.meta.description {
+        pw.push(text_prop("bp:comment", "string", d.clone()));
+    }
+    for x in &p.meta.xrefs {
+        let id = xref_el(x, &mut used, &mut root);
+        pw.push(resource("bp:xref", &id));
     }
     for c in comp_ids {
         pw.push(resource("bp:pathwayComponent", &c));

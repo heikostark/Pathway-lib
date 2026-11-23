@@ -23,6 +23,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const FMT: &str = "GPML";
+/// `Comment/@Source` that WikiPathways uses for the pathway description.
+const DESCRIPTION_SOURCE: &str = "WikiPathways-description";
 const NS_WRITE: &str = "http://pathvisio.org/GPML/2013a";
 
 /// `(GPML database name, identifier prefix used in the common model)`
@@ -132,19 +134,24 @@ pub fn read_str(xml: &str) -> Result<Pathway> {
         source: Format::Gpml,
         ..Default::default()
     };
-    for (k, key) in [("License", "gpml_license"), ("Last-Modified", "gpml_last_modified")] {
-        if let Some(v) = attr(&root, k) {
-            p.extra.insert(key.into(), v.to_string());
-        }
+    let m = &mut p.meta;
+    m.license = attr(&root, "License").map(str::to_string);
+    m.last_modified = attr(&root, "Last-Modified").map(str::to_string);
+    m.version = attr(&root, "Version").map(str::to_string);
+    m.data_source = attr(&root, "Data-Source").map(str::to_string);
+    m.maintainer = attr(&root, "Maintainer").map(str::to_string);
+    m.email = attr(&root, "Email").map(str::to_string);
+    if let Some(a) = attr(&root, "Author") {
+        m.authors = a.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     }
     for c in root.children_named("Comment") {
-        let src = attr(c, "Source").unwrap_or("");
-        let key = format!("comment:{src}");
+        let src = attr(c, "Source").unwrap_or("").to_string();
         let text = c.text();
-        p.extra.entry(key).and_modify(|v| {
-            v.push('\n');
-            v.push_str(&text)
-        }).or_insert(text);
+        if src == DESCRIPTION_SOURCE && m.description.is_none() {
+            m.description = Some(text);
+        } else {
+            m.comments.push(Comment { source: src, text });
+        }
     }
 
     let mut used: HashSet<String> = HashSet::new();
@@ -431,16 +438,31 @@ pub fn write_string(p: &Pathway) -> Result<String> {
     if let Some(o) = &p.organism {
         root.set_attr("Organism", o.clone());
     }
-    if let Some(l) = p.extra.get("gpml_license") {
-        root.set_attr("License", l.clone());
-    }
-    if let Some(l) = p.extra.get("gpml_last_modified") {
-        root.set_attr("Last-Modified", l.clone());
-    }
-    for (k, v) in &p.extra {
-        if let Some(src) = k.strip_prefix("comment:") {
-            root.push(Element::new("Comment").with_attr("Source", src).with_text(v.clone()));
+    let m = &p.meta;
+    for (key, v) in [
+        ("Data-Source", &m.data_source),
+        ("Version", &m.version),
+        ("Maintainer", &m.maintainer),
+        ("Email", &m.email),
+        ("Last-Modified", &m.last_modified),
+        ("License", &m.license),
+    ] {
+        if let Some(v) = v {
+            root.set_attr(key, v.clone());
         }
+    }
+    if !m.authors.is_empty() {
+        root.set_attr("Author", m.authors.join(", "));
+    }
+    if let Some(d) = &m.description {
+        root.push(Element::new("Comment").with_attr("Source", DESCRIPTION_SOURCE).with_text(d.clone()));
+    }
+    for c in &m.comments {
+        let mut el = Element::new("Comment").with_text(c.text.clone());
+        if !c.source.is_empty() {
+            el.set_attr("Source", c.source.clone());
+        }
+        root.push(el);
     }
 
     // layout: use stored graphics or a simple grid
@@ -475,7 +497,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
             continue;
         }
         let mut n = Element::new("DataNode")
-            .with_attr("TextLabel", if e.name.is_empty() { e.id.clone() } else { e.name.clone() })
+            .with_attr("TextLabel", e.label().to_string())
             .with_attr("GraphId", gid.clone())
             .with_attr("Type", type_from_kind(e));
         if let Some(g) = group_of.get(e.id.as_str()) {
@@ -560,7 +582,7 @@ pub fn write_string(p: &Pathway) -> Result<String> {
         let (sx, sy) = pos(&s.entity);
         let (tx, ty) = pos(&t.entity);
         let (mx, my) = ((sx + tx) / 2.0, (sy + ty) / 2.0);
-        let comment = (r.name != r.id && !r.name.is_empty()).then_some(r.name.as_str());
+        let comment = (r.label() != r.id).then_some(r.label());
         lines.push(line(
             Some(&lid),
             vec![

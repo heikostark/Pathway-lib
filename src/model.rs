@@ -49,7 +49,15 @@ pub struct Graphics {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Entity {
     pub id: String,
+    /// Name as stored in the file (KGML: the KEGG identifiers, e.g. `cpd:C00031`).
     pub name: String,
+    /// Readable name, e.g. filled by [`Pathway::resolve_kegg_names`]. Writers for human readable
+    /// formats (SBML, BioPAX, GPML, COBRA JSON, GraphML, GML) prefer it over `name`.
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// Further names / aliases.
+    #[serde(default)]
+    pub synonyms: Vec<String>,
     pub kind: EntityKind,
     pub compartment: Option<String>,
     pub initial_amount: Option<f64>,
@@ -70,6 +78,11 @@ pub struct Entity {
 }
 
 impl Entity {
+    /// The name to show: `display_name`, otherwise `name`, otherwise the id.
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().filter(|s| !s.is_empty()).unwrap_or(if self.name.is_empty() { &self.id } else { &self.name })
+    }
+
     pub fn new(id: impl Into<String>, name: impl Into<String>, kind: EntityKind) -> Self {
         Entity { id: id.into(), name: name.into(), kind, ..Default::default() }
     }
@@ -92,7 +105,14 @@ impl StoichRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Reaction {
     pub id: String,
+    /// Name as stored in the file (KGML: the KEGG identifiers, e.g. `rn:R00710`).
     pub name: String,
+    /// Readable name, e.g. filled by [`Pathway::resolve_kegg_names`].
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// Further names / aliases.
+    #[serde(default)]
+    pub synonyms: Vec<String>,
     pub reversible: bool,
     pub reactants: Vec<StoichRef>,
     pub products: Vec<StoichRef>,
@@ -109,6 +129,11 @@ pub struct Reaction {
 }
 
 impl Reaction {
+    /// The name to show: `display_name`, otherwise `name`, otherwise the id.
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().filter(|s| !s.is_empty()).unwrap_or(if self.name.is_empty() { &self.id } else { &self.name })
+    }
+
     pub fn new(id: impl Into<String>, reversible: bool) -> Self {
         let id = id.into();
         Reaction { name: id.clone(), id, reversible, ..Default::default() }
@@ -149,6 +174,50 @@ pub enum Format {
     BioPax,
     CobraJson,
     Gpml,
+    /// MATLAB MAT-file of a COBRA model (read only).
+    Mat,
+    /// GraphML export (write only).
+    GraphMl,
+    /// GML export (write only).
+    Gml,
+}
+
+/// A free-text comment, optionally tagged with its origin (GPML `Source`, COBRA `notes` key).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Comment {
+    /// Origin / category of the comment (empty if the format has none).
+    pub source: String,
+    pub text: String,
+}
+
+/// Descriptive information about a pathway or model (who, when, where from, under which
+/// licence). Dates are kept verbatim as written in the source file because the formats use
+/// different notations (e.g. `2012-05-16T10:00:00Z`, `5/16/2012`, `Mar 25, 2011 17:54:42 +0900`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Metadata {
+    /// Free-text description.
+    pub description: Option<String>,
+    /// Version / revision of the pathway (GPML `Version`, COBRA `version`).
+    pub version: Option<String>,
+    /// Creation date (KGML header comment, SBML `dcterms:created`).
+    pub created: Option<String>,
+    /// Last modification date (GPML `Last-Modified`, SBML `dcterms:modified`).
+    pub last_modified: Option<String>,
+    /// Authors / creators.
+    pub authors: Vec<String>,
+    pub maintainer: Option<String>,
+    pub email: Option<String>,
+    pub license: Option<String>,
+    /// Originating database or provider (GPML `Data-Source`, BioPAX `dataSource`).
+    pub data_source: Option<String>,
+    /// URL of the pathway page (KGML `link`).
+    pub link: Option<String>,
+    /// URL of the pathway image (KGML `image`).
+    pub image: Option<String>,
+    /// Cross-references of the pathway itself (e.g. `taxonomy:9606`, `kegg.pathway:hsa00010`).
+    pub xrefs: Vec<Xref>,
+    /// Further comments.
+    pub comments: Vec<Comment>,
 }
 
 /// A pathway / model: the central type of the library.
@@ -159,6 +228,9 @@ pub struct Pathway {
     pub title: Option<String>,
     pub organism: Option<String>,
     pub source: Format,
+    /// Descriptive metadata (description, dates, authors, licence, links, ...).
+    #[serde(default)]
+    pub meta: Metadata,
     pub compartments: Vec<Compartment>,
     pub entities: Vec<Entity>,
     pub reactions: Vec<Reaction>,
