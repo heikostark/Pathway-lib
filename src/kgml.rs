@@ -328,16 +328,18 @@ pub fn write_string(p: &Pathway) -> Result<String> {
         }
     }
     let doc = root.to_document()?;
-    match &p.meta.created {
-        // keep the KEGG header comment; "--" is not allowed inside XML comments
-        Some(c) if !c.trim().is_empty() => {
-            let c = c.replace("--", "- -");
-            let (decl, rest) = doc.split_once('\n').unwrap_or((doc.as_str(), ""));
-            Ok(format!("{decl}\n<!-- Creation date: {} -->\n{rest}", c.trim()))
-        }
-        _ => Ok(doc),
-    }
+    // Same header as KEGG's own files: XML declaration, DOCTYPE, creation-date comment.
+    let (decl, rest) = doc.split_once('\n').unwrap_or((doc.as_str(), ""));
+    let comment = match &p.meta.created {
+        // "--" is not allowed inside XML comments
+        Some(c) if !c.trim().is_empty() => format!("<!-- Creation date: {} -->\n", c.replace("--", "- -").trim()),
+        _ => String::new(),
+    };
+    Ok(format!("{decl}\n{DOCTYPE}\n{comment}{rest}"))
 }
+
+/// DOCTYPE line of KGML 0.7.1, written by [`write_string`] and used by the format detection.
+pub const DOCTYPE: &str = "<!DOCTYPE pathway SYSTEM \"http://www.genome.jp/kegg/xml/KGML_v0.7.1_.dtd\">";
 
 pub fn write_file(p: &Pathway, path: impl AsRef<Path>) -> Result<()> {
     std::fs::write(path, write_string(p)?)?;

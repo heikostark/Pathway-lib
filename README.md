@@ -13,6 +13,8 @@
 | **GraphML** | – | ✅ | for Cytoscape, Gephi, yEd, NetworkX, igraph; bipartite or species graph |
 | **GML** | – | ✅ | Graph Modelling Language, same graphs as GraphML, 7-bit clean |
 
+**Format detection** uses the document header, not just the root name: KGML by its `DOCTYPE` (`www.genome.jp/kegg/xml/KGML…`), GPML by its namespace (`genmapp.org/GPML/…`, `pathvisio.org/GPML/…`), SBML and BioPAX by their namespaces. An unrelated XML file with a root `pathway`/`Pathway` is reported as `Unknown`. `detect_format_bytes` also handles gzip and MAT input; `detect_format_info` returns the header version, warnings (e.g. SBML Level 1, BioPAX Level 2) and the evidence (details in the documentation).
+
 All formats can also be read when **gzip-compressed** (`.xml.gz`, `.json.gz`, `.mat.gz`); `read_file` and `read_bytes` detect this automatically.
 
 All formats are read into **a common model** (`Pathway`). This allows files to be converted directly between formats, edited with the same functions, and analyzed using the same algorithms.
@@ -75,7 +77,7 @@ The **pure Rust backend `microlp`** is used for the LP solver. No C or C++ compi
 use pathwaykit::{Format, read_file, write_string};
 
 fn main() -> pathwaykit::Result<()> {
-    // Format is detected automatically (KGML, SBML, BioPAX, GPML, or COBRA JSON)
+    // Format is detected automatically from the header (KGML, SBML, BioPAX, GPML, COBRA JSON, …)
     let mut pathway = read_file("hsa00010.xml")?;
     println!("{}: {} entities, {} reactions",
         pathway.name, pathway.entities.len(), pathway.reactions.len());
@@ -141,7 +143,31 @@ Format-specific information that does not have its own dedicated field (for exam
 | Layout | `graphics` | – | – | ✅ | – |
 | Xrefs | from KEGG names | `bqbiol:is` (identifiers.org) | `UnificationXref` | `Xref` | `annotation` |
 
-When converting, information that the target format cannot represent is lost (e.g., KGML relations when writing SBML). Details on each format can be found in the [Documentation](docs/DOKUMENTATION.md#6-formate-im-detail).
+When converting, information that the target format cannot represent is lost (e.g., KGML relations when writing SBML). Details on each format can be found in the [Documentation](docs/DOCUMENTATION.md#6-formats-in-detail).
+
+## Metatool, Elementary Modes, Layout and Styling (0.8)
+
+* **Metatool** (`Format::Metatool`, module `metatool`): reads and writes the input files of
+  [Metatool](https://pinguin.biologie.uni-jena.de/bioinformatik/networks/metatool/metatool5.1/metatool5.1.html)
+  (`-ENZREV`, `-ENZIRREV`, `-METINT`, `-METEXT`, `-CAT`; comments, fractions, decimals).
+  `read_str` / `read_file` detect it automatically. External metabolites become entities with
+  `boundary = true`. `metatool::write` also returns warnings about information that had to be
+  invented or dropped (open reactions, blocked reactions).
+* **Elementary modes** (`efm::compute`): minimal steady-state flux patterns (tableau algorithm with
+  the combinatorial adjacency test; reversible reactions are split, futile cycles removed). Returns
+  the flux vectors and the net conversion of the boundary species of every mode.
+* **Layout** (`layout`): layered layout for acyclic networks, force-directed layout for cycles,
+  layout from file coordinates, `place_missing` for edited networks and `align` to turn a map
+  horizontally / vertically. Uses the small `geom::{Point, Rect}` types, no GUI toolkit.
+* **Routing** (`routing`): straight, right-angle, stepped, curved and obstacle-avoiding (`Smart`)
+  lines between two points.
+* **Palettes** (`palette`): ready-made colours per entity kind (Distinct, KEGG, SBML, WikiPathways,
+  Escher, colour-blind safe, grayscale) as plain RGB triples.
+* **Styles** (`style`): graphical properties of single elements (colours, shape, size, label
+  placement, visibility) stored in `extra`.
+* **KEGG map sets** (`keggset`): merges the KGML files of one map number (`hsa`, `ko`, `ec`, `rn`) into
+  one pathway.
+* **Helpers**: `genes` (gene rules, gene deletion with dependent reactions), `gzip_bytes`, `gunzip_text`.
 
 ## Resolving KEGG Names
 
@@ -291,9 +317,10 @@ pathwaykit/
 ├── Cargo.toml
 ├── README.md                 this file
 ├── docs/
-│   └── DOKUMENTATION.md      complete function and format reference
+│   └── DOCUMENTATION.md      complete function and format reference
 ├── src/
-│   ├── lib.rs                entry point, format detection, conversion
+│   ├── lib.rs                entry point, conversion, `read_*`/`write_*`
+│   ├── detect.rs             format detection from DOCTYPE / namespaces
 │   ├── model.rs              common data model
 │   ├── error.rs              error type
 │   ├── xml.rs                XML tree based on quick-xml

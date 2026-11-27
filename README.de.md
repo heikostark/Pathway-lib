@@ -13,13 +13,15 @@
 | **GraphML** | – | ✅ | für Cytoscape, Gephi, yEd, NetworkX, igraph; bipartiter oder Spezies-Graph |
 | **GML** | – | ✅ | Graph Modelling Language, gleiche Graphen wie GraphML, 7-Bit-sauber |
 
+Die **Formaterkennung** wertet den Dokumentkopf aus, nicht nur den Wurzelnamen: KGML am `DOCTYPE` (`www.genome.jp/kegg/xml/KGML…`), GPML am Namespace (`genmapp.org/GPML/…`, `pathvisio.org/GPML/…`), SBML und BioPAX an ihren Namespaces. Eine fremde XML-Datei mit Wurzel `pathway`/`Pathway` wird als `Unknown` gemeldet. `detect_format_bytes` versteht auch gzip und MAT; `detect_format_info` liefert Kopf-Version, Warnungen (z. B. SBML Level 1, BioPAX Level 2) und die Evidenz (Einzelheiten in der Dokumentation).
+
 Alle Formate können zusätzlich **gzip-komprimiert** (`.xml.gz`, `.json.gz`, `.mat.gz`) gelesen werden; `read_file` und `read_bytes` erkennen das selbst.
 
 Alle Formate werden in **ein gemeinsames Modell** (`Pathway`) gelesen. Dadurch lassen sich Dateien
 direkt zwischen den Formaten konvertieren, mit denselben Funktionen bearbeiten und mit denselben
 Algorithmen analysieren.
 
-> 📘 Die vollständige Funktionsreferenz steht in **[docs/DOKUMENTATION.md](docs/DOKUMENTATION.md)**.
+> 📘 Die vollständige Funktionsreferenz steht in **[docs/DOKUMENTATION.de.md](docs/DOKUMENTATION.de.md)**.
 
 ---
 
@@ -163,7 +165,31 @@ wiederhergestellt.
 
 Beim Konvertieren gehen Informationen verloren, die das Zielformat nicht darstellen kann
 (z. B. KGML-Relationen beim Schreiben von SBML). Details zu jedem Format stehen in der
-[Dokumentation](docs/DOKUMENTATION.md#6-formate-im-detail).
+[Dokumentation](docs/DOKUMENTATION.de.md#6-formate-im-detail).
+
+## Metatool, Elementary Modes, Layout und Stile (0.8)
+
+* **Metatool** (`Format::Metatool`, Modul `metatool`): liest und schreibt die Eingabedateien von
+  [Metatool](https://pinguin.biologie.uni-jena.de/bioinformatik/networks/metatool/metatool5.1/metatool5.1.html)
+  (`-ENZREV`, `-ENZIRREV`, `-METINT`, `-METEXT`, `-CAT`; Kommentare, Brüche, Dezimalzahlen).
+  `read_str` / `read_file` erkennen das Format automatisch. Externe Metabolite werden zu Entitäten
+  mit `boundary = true`. `metatool::write` liefert zusätzlich Warnungen über erfundene oder
+  verworfene Informationen (offene und blockierte Reaktionen).
+* **Elementary Modes** (`efm::compute`): minimale Fließgleichgewichts-Flussmuster (Tableau-Algorithmus
+  mit kombinatorischem Adjazenztest; reversible Reaktionen werden aufgespalten, futile Zyklen entfernt).
+  Liefert die Flussvektoren und die Netto-Umsetzung der Boundary-Spezies je Modus.
+* **Layout** (`layout`): Schichtenlayout für azyklische Netze, kräftebasiertes Layout bei Zyklen,
+  Layout aus Dateikoordinaten, `place_missing` für bearbeitete Netze und `align` zum Drehen der Map
+  (horizontal / vertikal). Verwendet die kleinen Typen `geom::{Point, Rect}`, kein GUI-Toolkit.
+* **Routing** (`routing`): gerade, rechtwinklige, gestufte, gekrümmte und hindernisvermeidende
+  (`Smart`) Linien zwischen zwei Punkten.
+* **Paletten** (`palette`): vorgefertigte Farben je Entitätstyp (Distinct, KEGG, SBML, WikiPathways,
+  Escher, farbenblindsicher, Graustufen) als RGB-Tripel.
+* **Stile** (`style`): grafische Eigenschaften einzelner Elemente (Farben, Form, Größe,
+  Beschriftungsposition, Sichtbarkeit) in `extra`.
+* **KEGG-Map-Sets** (`keggset`): führt die KGML-Dateien einer Map-Nummer (`hsa`, `ko`, `ec`, `rn`) zu
+  einem Pathway zusammen.
+* **Helfer**: `genes` (Genregeln, Gen löschen samt abhängiger Reaktionen), `gzip_bytes`, `gunzip_text`.
 
 ## KEGG-Namen auflösen
 
@@ -333,9 +359,10 @@ pathwaykit/
 ├── Cargo.toml
 ├── README.md                 diese Datei
 ├── docs/
-│   └── DOKUMENTATION.md      vollständige Funktions- und Formatreferenz
+│   └── DOKUMENTATION.de.md      vollständige Funktions- und Formatreferenz
 ├── src/
-│   ├── lib.rs                Einstiegspunkt, Formaterkennung, Konvertierung
+│   ├── lib.rs                Einstiegspunkt, Konvertierung, `read_*`/`write_*`
+│   ├── detect.rs             Formaterkennung aus DOCTYPE / Namespaces
 │   ├── model.rs              gemeinsames Datenmodell
 │   ├── error.rs              Fehlertyp
 │   ├── xml.rs                XML-Baum auf Basis von quick-xml

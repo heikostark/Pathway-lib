@@ -41,7 +41,10 @@ Free functions at the crate root.
 
 | Function | Description |
 |---|---|
-| `detect_format(xml: &str) -> Result<Format>` | Detects the format from the root element (`pathway` → KGML, `sbml`, `rdf:RDF` → BioPAX, GPML `Pathway`) or from JSON content. |
+| `detect_format(xml: &str) -> Result<Format>` | Detects the format from the **document header** (DOCTYPE, namespaces, root attributes), not just the root name; see [Format detection](#format-detection). Also recognizes JSON (COBRA), Metatool, GraphML and GML. |
+| `detect_format_info(xml: &str) -> Result<FormatInfo>` | Like `detect_format`, additionally returns the header `version` (`0.7.1`, `2013a`, `L3V1`, `level3`), the `evidence` the decision was based on, `warnings` about unsupported versions and `compressed`. |
+| `detect_format_bytes(bytes: &[u8]) -> Result<Format>` | Like `detect_format` for raw bytes: also recognizes **gzip** (decompressed first) and **MAT files** (`MATLAB` magic). |
+| `detect_format_info_bytes(bytes: &[u8]) -> Result<FormatInfo>` | `detect_format_info` for raw bytes; `compressed` is `true` for gzip input. |
 | `read_str(xml: &str) -> Result<Pathway>` | Reads text; the format is detected automatically. |
 | `read_bytes(bytes: &[u8]) -> Result<Pathway>` | Reads bytes: text formats like `read_str`, plus **gzip** (magic `1f 8b`, at most 1 GiB uncompressed, non-nested) and **MATLAB MAT files** (magic `MATLAB`). A UTF-8 BOM is ignored. |
 | `read_file(path) -> Result<Pathway>` | Like `read_bytes`, but reads a file; `.gz` and `.mat` work without any extra effort. |
@@ -51,6 +54,36 @@ Free functions at the crate root.
 
 `Format` has the values `Kgml`, `Sbml`, `BioPax`, `CobraJson`, `Gpml`, `Mat`, `GraphMl`, `Gml`, and `Unknown`.
 `Mat` is read-only, while `GraphMl` and `Gml` are write-only; attempting the opposite direction or `Unknown` returns an error. `detect_format` also recognizes GraphML and GML, whereas `read_str` rejects them.
+
+### Format detection
+
+`detect_format` looks at the XML prolog and the root start tag; the name of the root element alone is **not** enough
+(`pathway` and `Pathway` also occur in unrelated XML files).
+
+| Format | Primary evidence | Fallback without header |
+|---|---|---|
+| KGML | `<!DOCTYPE pathway SYSTEM "http://www.genome.jp/kegg/xml/KGML_v0.7.1_.dtd">` (the DTD URL contains `kegg/xml/KGML`) | root `pathway` **without** namespace, with `name` and `org` or `number` or an `entry`/`relation`/`reaction` element in the first 64 KiB (hand-written KGML) |
+| GPML | root `Pathway` with `xmlns="http://genmapp.org/GPML/…"` (2007, 2008a, …) or `http://pathvisio.org/GPML/…` (2013a) | root `Pathway` **without** any default namespace, with a `Name` attribute and a GPML child element (`Graphics`, `DataNode`, `Interaction`, `Label`, `Shape`, `Group`, `InfoBox`) within the first 64 KiB (evidence `root structure`, with a warning); other `Pathway` roots are `Unknown` |
+| SBML | root `sbml` with namespace `http://www.sbml.org/sbml/level…` | root `sbml` if the document declares no namespace at all (a foreign namespace gives `Unknown`) |
+| BioPAX | root `RDF` with a namespace `http://www.biopax.org/release/biopax-level…` | none: plain RDF is `Unknown` |
+| GraphML | root `graphml` | – |
+| COBRA JSON | text starts with `{` | – |
+| Metatool / GML | Metatool: lines starting with `-CAT` and one of `-ENZREV`, `-ENZIRREV`, `-METINT` (case-insensitive, no copy of the text); GML: `graph [` / `Creator` | – |
+
+Matching is case-insensitive; the XML declaration, comments, a UTF-8 BOM and a DOCTYPE with an internal subset are
+skipped correctly. `FormatInfo::version` is taken from the header (`KGML_v0.7.1_` → `0.7.1`, namespace `…/GPML/2013a` →
+`2013a`, SBML `level`/`version` → `L3V1`). `kgml::write_string` writes the DOCTYPE (`kgml::DOCTYPE`), so written KGML is
+recognized by its header. The format modules themselves (`kgml::read_str`, `gpml::read_str`) remain lenient and only
+check the root name, so a file can still be read explicitly with the matching module.
+
+**Versions and warnings.** `FormatInfo::warnings` is filled for versions the readers do not fully support: SBML Level 1 and BioPAX Level 1/2 (`read_str` then fails with a clear error), GPML newer than 2013a (read, but later elements are ignored) and namespace-less GPML (2013a coordinates are assumed). If a document is `Unknown`, the error of `read_str` names the reason (`evidence`), e.g. *root `<Pathway>` without GPML namespace*.
+
+```rust
+use pathwaykit::{Format, detect_format_info};
+let info = detect_format_info(&std::fs::read_to_string("hsa00010.xml")?)?;
+assert_eq!(info.format, Format::Kgml);
+assert_eq!(info.version.as_deref(), Some("0.7.1"));   // evidence: "DOCTYPE"
+```
 
 ```rust
 use pathwaykit::{Format, read_file, write_file, convert};

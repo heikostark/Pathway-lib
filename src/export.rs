@@ -82,6 +82,7 @@ fn format_name(f: Format) -> &'static str {
         Format::BioPax => "BioPAX",
         Format::CobraJson => "COBRA JSON",
         Format::Gpml => "GPML",
+        Format::Metatool => "Metatool",
         Format::Mat => "MAT",
         Format::GraphMl => "GraphML",
         Format::Gml => "GML",

@@ -1,8 +1,8 @@
 [package]
 name = "pathwaykit"
-version = "0.7.0"
+version = "0.10.0"
 edition = "2024"
-description = "Lesen, Schreiben, Konvertieren, Bearbeiten und Analysieren von Pathways: KGML, SBML, BioPAX, GPML und COBRA JSON"
+description = "Lesen, Schreiben, Konvertieren, Bearbeiten und Analysieren von Pathways: KGML, SBML, BioPAX, GPML, COBRA JSON und Metatool"
 readme = "README.md"
 keywords = ["bioinformatics", "pathway", "sbml", "kgml", "biopax"]
 categories = ["science::bioinformatics"]

@@ -30,7 +30,7 @@ fn b_merge_is_atomic() {
 
 #[test]
 fn c_gpml_group_referenced_by_graphid() {
-    let xml = r#"<Pathway Name="g">
+    let xml = r#"<Pathway xmlns="http://pathvisio.org/GPML/2013a" Name="g">
  <DataNode TextLabel="A" GraphId="a" GroupRef="grp"><Graphics CenterX="1" CenterY="1" Width="1" Height="1"/><Xref Database="" ID=""/></DataNode>
  <DataNode TextLabel="M" GraphId="m" Type="Metabolite"><Graphics CenterX="1" CenterY="1" Width="1" Height="1"/><Xref Database="" ID=""/></DataNode>
  <Group GroupId="grp" GraphId="gg" Style="Group"/>

@@ -176,6 +176,8 @@ pub enum Format {
     Gpml,
     /// MATLAB MAT-file of a COBRA model (read only).
     Mat,
+    /// Metatool input file (`-ENZREV`, `-ENZIRREV`, `-METINT`, `-METEXT`, `-CAT`).
+    Metatool,
     /// GraphML export (write only).
     GraphMl,
     /// GML export (write only).

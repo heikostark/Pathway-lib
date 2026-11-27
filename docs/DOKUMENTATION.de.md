@@ -48,7 +48,10 @@ Freie Funktionen der Crate-Wurzel.
 
 | Funktion | Beschreibung |
 |---|---|
-| `detect_format(xml: &str) -> Result<Format>` | Erkennt das Format am Wurzelelement (`pathway` → KGML, `sbml`, `rdf:RDF` → BioPAX, GPML-`Pathway`) bzw. an JSON-Inhalt. |
+| `detect_format(xml: &str) -> Result<Format>` | Erkennt das Format am **Dokumentkopf** (DOCTYPE, Namespaces, Wurzelattribute), nicht nur am Wurzelnamen; siehe [Formaterkennung](#formaterkennung). Erkennt auch JSON (COBRA), Metatool, GraphML und GML. |
+| `detect_format_info(xml: &str) -> Result<FormatInfo>` | Wie `detect_format`, liefert zusätzlich die Kopf-`version` (`0.7.1`, `2013a`, `L3V1`, `level3`), den `evidence`, auf dem die Entscheidung beruht, `warnings` zu nicht unterstützten Versionen und `compressed`. |
+| `detect_format_bytes(bytes: &[u8]) -> Result<Format>` | Wie `detect_format` für rohe Bytes: erkennt zusätzlich **gzip** (wird zuerst entpackt) und **MAT-Dateien** (Magic `MATLAB`). |
+| `detect_format_info_bytes(bytes: &[u8]) -> Result<FormatInfo>` | `detect_format_info` für rohe Bytes; `compressed` ist bei gzip-Eingabe `true`. |
 | `read_str(xml: &str) -> Result<Pathway>` | Liest einen Text; das Format wird automatisch erkannt. |
 | `read_bytes(bytes: &[u8]) -> Result<Pathway>` | Liest Bytes: Text-Formate wie `read_str`, zusätzlich **gzip** (Magic `1f 8b`, höchstens 1 GiB entpackt, nicht verschachtelt) und **MATLAB-MAT-Dateien** (Magic `MATLAB`). Ein UTF-8-BOM wird ignoriert. |
 | `read_file(path) -> Result<Pathway>` | Wie `read_bytes`, liest aber eine Datei; `.gz` und `.mat` funktionieren ohne weiteres Zutun. |
@@ -59,6 +62,37 @@ Freie Funktionen der Crate-Wurzel.
 `Format` hat die Werte `Kgml`, `Sbml`, `BioPax`, `CobraJson`, `Gpml`, `Mat`, `GraphMl`, `Gml` und `Unknown`.
 `Mat` ist nur lesbar, `GraphMl` und `Gml` sind nur schreibbar; die jeweils andere Richtung und `Unknown` melden
 einen Fehler. `detect_format` erkennt auch GraphML und GML, `read_str` lehnt sie ab.
+
+### Formaterkennung
+
+`detect_format` wertet den XML-Prolog und das Start-Tag des Wurzelelements aus. Der Name des Wurzelelements allein
+genügt **nicht** (`pathway` und `Pathway` kommen auch in fremden XML-Dateien vor).
+
+| Format | Hauptmerkmal | Rückfall ohne Header |
+|---|---|---|
+| KGML | `<!DOCTYPE pathway SYSTEM "http://www.genome.jp/kegg/xml/KGML_v0.7.1_.dtd">` (die DTD-URL enthält `kegg/xml/KGML`) | Wurzel `pathway` **ohne** Namespace mit `name` und `org` oder `number` oder einem `entry`-/`relation`-/`reaction`-Element in den ersten 64 KiB (handgeschriebenes KGML) |
+| GPML | Wurzel `Pathway` mit `xmlns="http://genmapp.org/GPML/…"` (2007, 2008a, …) oder `http://pathvisio.org/GPML/…` (2013a) | Wurzel `Pathway` **ohne** Standard-Namespace, mit Attribut `Name` und einem GPML-Kindelement (`Graphics`, `DataNode`, `Interaction`, `Label`, `Shape`, `Group`, `InfoBox`) in den ersten 64 KiB (Evidenz `root structure`, mit Warnung); andere `Pathway`-Wurzeln sind `Unknown` |
+| SBML | Wurzel `sbml` mit Namespace `http://www.sbml.org/sbml/level…` | Wurzel `sbml`, wenn das Dokument überhaupt keinen Namespace deklariert (fremder Namespace ergibt `Unknown`) |
+| BioPAX | Wurzel `RDF` mit Namespace `http://www.biopax.org/release/biopax-level…` | keiner: reines RDF ist `Unknown` |
+| GraphML | Wurzel `graphml` | – |
+| COBRA JSON | Text beginnt mit `{` | – |
+| Metatool / GML | Metatool: Zeilen, die mit `-CAT` und einem von `-ENZREV`, `-ENZIRREV`, `-METINT` beginnen (ohne Groß-/Kleinschreibung, ohne Kopie des Textes); GML: `graph [` / `Creator` | – |
+
+Die Suche ignoriert Groß-/Kleinschreibung; XML-Deklaration, Kommentare, UTF-8-BOM und ein DOCTYPE mit internem
+Subset werden korrekt übersprungen. `FormatInfo::version` stammt aus dem Kopf (`KGML_v0.7.1_` → `0.7.1`, Namespace
+`…/GPML/2013a` → `2013a`, SBML `level`/`version` → `L3V1`). `kgml::write_string` schreibt den DOCTYPE
+(`kgml::DOCTYPE`), geschriebenes KGML wird also am Kopf erkannt. Die Formatmodule selbst (`kgml::read_str`,
+`gpml::read_str`) bleiben tolerant und prüfen nur den Wurzelnamen; eine Datei lässt sich so weiterhin explizit mit
+dem passenden Modul lesen.
+
+**Versionen und Warnungen.** `FormatInfo::warnings` wird für Versionen gefüllt, die die Reader nicht vollständig unterstützen: SBML Level 1 und BioPAX Level 1/2 (`read_str` meldet dann einen klaren Fehler), GPML neuer als 2013a (wird gelesen, später hinzugekommene Elemente werden ignoriert) und GPML ohne Namespace (es werden 2013a-Koordinaten angenommen). Ist ein Dokument `Unknown`, nennt der Fehler von `read_str` den Grund (`evidence`), z. B. *root `<Pathway>` without GPML namespace*.
+
+```rust
+use pathwaykit::{Format, detect_format_info};
+let info = detect_format_info(&std::fs::read_to_string("hsa00010.xml")?)?;
+assert_eq!(info.format, Format::Kgml);
+assert_eq!(info.version.as_deref(), Some("0.7.1"));   // evidence: "DOCTYPE"
+```
 
 ```rust
 use pathwaykit::{Format, read_file, write_file, convert};
